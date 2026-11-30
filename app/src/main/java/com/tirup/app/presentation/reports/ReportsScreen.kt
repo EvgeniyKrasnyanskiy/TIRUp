@@ -326,6 +326,9 @@ fun ReportsScreen(
             TrendPeriod.PERIOD_CUSTOM -> if (isRu) "${state.customDays} дн." else "${state.customDays} Days"
         }
 
+        val effectiveDays = if (state.livePeriod == TrendPeriod.PERIOD_CUSTOM) state.customDays else state.livePeriod.days
+        val displayDays = if (effectiveDays > 0) minOf(state.liveStatistics.daysCount, effectiveDays) else state.liveStatistics.daysCount
+
         AgpSheetPreviewModal(
             title = stringResource(R.string.report_live_title),
             periodLabel = periodName,
@@ -333,6 +336,7 @@ fun ReportsScreen(
             readings = state.liveReadings,
             statistics = state.liveStatistics,
             userSettings = state.userSettings,
+            displayDays = displayDays,
             isGenerating = state.isGeneratingLive,
             snackbarHostState = snackbarHostState,
             onSavePdf = { viewModel.saveLivePdfToDownloads() },

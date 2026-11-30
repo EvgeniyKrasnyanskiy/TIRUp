@@ -69,6 +69,7 @@ fun AgpSheetPreviewModal(
     readings: List<GlucoseReading>,
     statistics: GlucoseStatistics,
     userSettings: UserSettings,
+    displayDays: Int = statistics.daysCount,
     verificationResult: SensorVerificationResult? = null,
     isGenerating: Boolean,
     snackbarHostState: SnackbarHostState? = null,
@@ -155,9 +156,9 @@ fun AgpSheetPreviewModal(
 
                                 val atEmoji = if (statistics.activeTimePercent >= 90.0) "🟢" else if (statistics.activeTimePercent >= 70.0) "🟡" else "🔴"
                                 val periodLine = if (isRu) {
-                                    "Период: $periodLabel ($dateRangeStr) • $atEmoji Активное время: ${String.format(Locale.US, "%.1f%%", statistics.activeTimePercent)} • Дней: ${statistics.daysCount} • Измерений: ${statistics.totalCount}"
+                                    "Период: $periodLabel ($dateRangeStr) • $atEmoji Активное время: ${String.format(Locale.US, "%.1f%%", statistics.activeTimePercent)} • Дней: $displayDays • Измерений: ${statistics.totalCount}"
                                 } else {
-                                    "Period: $periodLabel ($dateRangeStr) • $atEmoji Active CGM Time: ${String.format(Locale.US, "%.1f%%", statistics.activeTimePercent)} • Days: ${statistics.daysCount} • Readings: ${statistics.totalCount}"
+                                    "Period: $periodLabel ($dateRangeStr) • $atEmoji Active CGM Time: ${String.format(Locale.US, "%.1f%%", statistics.activeTimePercent)} • Days: $displayDays • Readings: ${statistics.totalCount}"
                                 }
                                 Text(
                                     text = periodLine,
@@ -351,7 +352,7 @@ fun AgpSheetPreviewModal(
                         ) {
                             Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = if (isRu) "СВОДНЫЙ СУТОЧНЫЙ ПРОФИЛЬ AGP (НАЛОЖЕНИЕ ${statistics.daysCount} ДНЕЙ ЗА 24 ЧАСА)" else "AMBULATORY GLUCOSE PROFILE (OVERLAY OF ${statistics.daysCount} DAYS / 24 HOURS)",
+                                    text = if (isRu) "СВОДНЫЙ СУТОЧНЫЙ ПРОФИЛЬ AGP (НАЛОЖЕНИЕ $displayDays ДНЕЙ ЗА 24 ЧАСА)" else "AMBULATORY GLUCOSE PROFILE (OVERLAY OF $displayDays DAYS / 24 HOURS)",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF0F172A)

@@ -120,10 +120,13 @@ class AgpPdfGenerator(private val context: Context) {
             }
             canvas.drawText(patientLine, margin + 12f, 55f, subTextPaint)
 
+            val effectiveDays = if (selectedPeriod == TrendPeriod.PERIOD_CUSTOM) customDays else selectedPeriod.days
+            val displayDays = if (effectiveDays > 0) minOf(statistics.daysCount, effectiveDays) else statistics.daysCount
+
             val metaLine = if (isRu) {
-                "Период: $periodName ($dateRangeStr) • Активное время CGM: ${String.format(Locale.US, "%.1f%%", statistics.activeTimePercent)} • Дней: ${statistics.daysCount} • Измерений: ${statistics.totalCount}"
+                "Период: $periodName ($dateRangeStr) • Активное время CGM: ${String.format(Locale.US, "%.1f%%", statistics.activeTimePercent)} • Дней: $displayDays • Измерений: ${statistics.totalCount}"
             } else {
-                "Period: $periodName ($dateRangeStr) • Active CGM Time: ${String.format(Locale.US, "%.1f%%", statistics.activeTimePercent)} • Days: ${statistics.daysCount} • Readings: ${statistics.totalCount}"
+                "Period: $periodName ($dateRangeStr) • Active CGM Time: ${String.format(Locale.US, "%.1f%%", statistics.activeTimePercent)} • Days: $displayDays • Readings: ${statistics.totalCount}"
             }
             canvas.drawText(metaLine, margin + 12f, 70f, subTextPaint)
 
@@ -307,9 +310,9 @@ class AgpPdfGenerator(private val context: Context) {
             canvas.drawRoundRect(chartBox, 8f, 8f, borderPaint)
 
             val agpChartTitle = if (isRu) {
-                "СВОДНЫЙ СУТОЧНЫЙ ПРОФИЛЬ AGP (НАЛОЖЕНИЕ ${statistics.daysCount} ДНЕЙ ЗА 24 ЧАСА)"
+                "СВОДНЫЙ СУТОЧНЫЙ ПРОФИЛЬ AGP (НАЛОЖЕНИЕ $displayDays ДНЕЙ ЗА 24 ЧАСА)"
             } else {
-                "COMPOSITE 24-HOUR AGP MODAL PROFILE (${statistics.daysCount} DAYS SUPERIMPOSED)"
+                "COMPOSITE 24-HOUR AGP MODAL PROFILE ($displayDays DAYS SUPERIMPOSED)"
             }
             val agpChartSub = if (isRu) {
                 "Медиана 50% (зелёная линия), 25–75% межквартильный диапазон и 10–90% перцентильное облако"
