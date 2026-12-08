@@ -15,12 +15,16 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.tirup.app.TirupApplication
 import com.tirup.app.domain.model.BleBridgeRole
 import com.tirup.app.domain.model.BleBridgeSettings
 import com.tirup.app.domain.model.GlucoseReading
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -37,7 +41,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import com.tirup.app.TirupApplication
+import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(ExperimentalCoroutinesApi::class)
 object BleBroadcaster {
@@ -50,14 +54,27 @@ object BleBroadcaster {
     const val ALARM_ACK_BURST_MS = 8_000L  // 8 seconds hardware-timed alarm ACK burst (reaches both LOW_LATENCY and ECO scanners)
     const val WAKE_LOCK_START_TIMEOUT_MS = 2_500L // Short safety cap; released as soon as BT controller confirms start
 
+    internal const val START_AWAIT_TIMEOUT_MS = 2_500L
+    internal const val STOP_AWAIT_TIMEOUT_MS = 500L
+    internal const val DATA_UPDATE_AWAIT_TIMEOUT_MS = 1_000L
+    internal const val POST_STOP_SETTLE_MS = 80L
+    internal const val LEGACY_STOP_SETTLE_MS = 150L
+    internal const val RETRY_AFTER_TOO_MANY_MS = 250L
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val wakeLockSync = Any()
     private var appContext: Context? = null
 
     private var currentAdvertiser: BluetoothLeAdvertiser? = null
-    private var activeCallback: AdvertiseCallback? = null
+    private var activeAdvertisingSet: AdvertisingSet? = null
     private var activeSetCallback: AdvertisingSetCallback? = null
+    private var activeSetIsLongRange: Boolean? = null
+    private var pendingStopDeferred: CompletableDeferred<Unit>? = null
+    private var pendingDataSetDeferred: CompletableDeferred<Int>? = null
+    private var pendingEnableDeferred: CompletableDeferred<Int>? = null
+
+    private var activeCallback: AdvertiseCallback? = null
     private var cleanupBurstJob: Job? = null
     private var heartbeatJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -121,6 +138,34 @@ object BleBroadcaster {
     internal fun computeAdvertisingSetDurationTenMs(burstDurationMs: Long): Int =
         ((burstDurationMs + 9L) / 10L).coerceIn(100L, 65_535L).toInt()
 
+    internal fun formatAdvertiseError(errorCode: Int, isRu: Boolean): String {
+        val errDesc = when (errorCode) {
+            AdvertiseCallback.ADVERTISE_FAILED_DATA_TOO_LARGE ->
+                if (isRu) "Пакет слишком велик" else "Data too large"
+            AdvertiseCallback.ADVERTISE_FAILED_TOO_MANY_ADVERTISERS ->
+                if (isRu) "Слишком много вещателей BLE (перезагрузите телефон)" else "Too many advertisers (reboot phone)"
+            AdvertiseCallback.ADVERTISE_FAILED_ALREADY_STARTED ->
+                if (isRu) "Вещание уже запущено" else "Already advertising"
+            AdvertiseCallback.ADVERTISE_FAILED_INTERNAL_ERROR ->
+                if (isRu) "Внутренняя ошибка Bluetooth" else "Internal Bluetooth error"
+            AdvertiseCallback.ADVERTISE_FAILED_FEATURE_UNSUPPORTED ->
+                if (isRu) "BLE-вещание не поддерживается" else "BLE advertising not supported"
+            else ->
+                if (isRu) "Код ошибки $errorCode" else "Error code $errorCode"
+        }
+        return if (isRu) "Ошибка BLE: $errDesc" else "BLE error: $errDesc"
+    }
+
+    private fun dispatchStatus(onStatus: ((Boolean, String) -> Unit)?, success: Boolean, message: String) {
+        if (onStatus == null) return
+        val mainLooper = try { Looper.getMainLooper() } catch (_: Exception) { null }
+        if (mainLooper == null || Looper.myLooper() == mainLooper) {
+            onStatus(success, message)
+        } else {
+            Handler(mainLooper).post { onStatus(success, message) }
+        }
+    }
+
     private fun acquireShortStartWakeLock(context: Context) {
         synchronized(wakeLockSync) {
             try {
@@ -151,7 +196,7 @@ object BleBroadcaster {
 
     /**
      * Broadcasts a telemetry packet over BLE advertising if BLE Bridge is in BROADCASTER mode.
-     * Advertising runs for an adaptive pulse burst (5s or 10s) and then shuts off to preserve battery.
+     * Reuses a single hardware AdvertisingSet across bursts to prevent OEM BtGatt advertiser slot leaks.
      */
     fun broadcastReading(
         context: Context,
@@ -165,13 +210,13 @@ object BleBroadcaster {
         onStatus: ((Boolean, String) -> Unit)? = null
     ) {
         if (settings.role != BleBridgeRole.BROADCASTER) {
-            onStatus?.invoke(false, if (isRu) "Роль «Вещатель» не включена" else "Broadcaster role is not enabled")
+            dispatchStatus(onStatus, false, if (isRu) "Роль «Вещатель» не включена" else "Broadcaster role is not enabled")
             return
         }
 
         if (!hasAdvertisePermission(context)) {
             Log.w(TAG, "Cannot advertise: BLUETOOTH_ADVERTISE permission not granted")
-            onStatus?.invoke(false, if (isRu) "Требуется разрешение на поиск устройств поблизости" else "Nearby devices permission required")
+            dispatchStatus(onStatus, false, if (isRu) "Требуется разрешение на поиск устройств поблизости" else "Nearby devices permission required")
             return
         }
 
@@ -179,14 +224,14 @@ object BleBroadcaster {
         val adapter = bm?.adapter
         if (adapter == null || !adapter.isEnabled) {
             Log.d(TAG, "Bluetooth adapter is disabled, skipping BLE broadcast")
-            onStatus?.invoke(false, if (isRu) "Bluetooth выключен на смартфоне" else "Bluetooth is disabled on device")
+            dispatchStatus(onStatus, false, if (isRu) "Bluetooth выключен на смартфоне" else "Bluetooth is disabled on device")
             return
         }
 
         val advertiser = adapter.bluetoothLeAdvertiser
         if (advertiser == null) {
             Log.w(TAG, "Device does not support BLE Peripheral advertising")
-            onStatus?.invoke(false, if (isRu) "Устройство не поддерживает режим вещания Bluetooth" else "Device does not support Bluetooth broadcasting")
+            dispatchStatus(onStatus, false, if (isRu) "Устройство не поддерживает режим вещания Bluetooth" else "Device does not support Bluetooth broadcasting")
             return
         }
 
@@ -207,146 +252,280 @@ object BleBroadcaster {
             cob = cob
         )
 
-        val legacyTimeoutMs = computeLegacyTimeoutMs(burstDurationMs)
         val durationTenMs = computeAdvertisingSetDurationTenMs(burstDurationMs)
-
-        val advertiseSettings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY) // 100ms advertising interval for reliable capture
-            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
-            .setConnectable(false)
-            .setTimeout(legacyTimeoutMs) // hardware controller timeout; AP CPU can sleep immediately
-            .build()
-
+        val durationSec = (burstDurationMs / 1000L).toInt()
         val advertiseData = AdvertiseData.Builder()
             .addManufacturerData(BlePacketCodec.MANUFACTURER_ID, payload)
             .setIncludeDeviceName(false)
             .setIncludeTxPowerLevel(false)
             .build()
 
+        val preferLongRange = settings.useLongRange && isLongRangeSupported(adapter)
+
         scope.launch {
             mutex.withLock {
                 try {
-                    // Stop any previous active burst without wiping the heartbeat target
-                    stopAdvertisingInternal(cancelHeartbeat = false)
-
                     // Hold WakeLock ONLY until the BT controller confirms advertising start (~50-150ms),
                     // then release immediately so CPU enters deep sleep while controller runs the timed burst.
                     acquireShortStartWakeLock(context)
 
-                    val durationSec = (burstDurationMs / 1000L).toInt()
-                    val callback = object : AdvertiseCallback() {
-                        override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
-                            releaseStartWakeLock()
-                            Log.i(TAG, "BLE broadcast started (${durationSec}s hardware timeout) for reading ts=${reading.timestamp}")
-                            _isBroadcasting.value = true
-                            _broadcastEndTargetMs.value = System.currentTimeMillis() + burstDurationMs
-                            onStatus?.invoke(true, if (isRu) "Передача запущена ($durationSec сек)" else "Broadcast started ($durationSec s)")
+                    // Fast path: reuse existing AdvertisingSet (zero new BtGatt slot registrations).
+                    val reused = tryReuseAdvertisingSet(
+                        advertiser = advertiser,
+                        advertiseData = advertiseData,
+                        durationTenMs = durationTenMs,
+                        useLongRange = preferLongRange
+                    )
+
+                    var startedLongRange = preferLongRange
+                    var startStatus = if (reused) AdvertisingSetCallback.ADVERTISE_SUCCESS else -1
+
+                    if (!reused) {
+                        stopAdvertisingAndAwait(cancelHeartbeat = false)
+
+                        startStatus = startAdvertisingSetAndAwait(
+                            advertiser = advertiser,
+                            advertiseData = advertiseData,
+                            durationTenMs = durationTenMs,
+                            useLongRange = preferLongRange
+                        )
+
+                        // If Long Range failed (unsupported / internal error), fall back to Legacy 1M AdvertisingSet.
+                        if (preferLongRange && startStatus != AdvertisingSetCallback.ADVERTISE_SUCCESS &&
+                            startStatus != AdvertisingSetCallback.ADVERTISE_FAILED_TOO_MANY_ADVERTISERS
+                        ) {
+                            Log.w(TAG, "BLE Long Range advertising set failed with status=$startStatus. Falling back to Legacy 1M...")
+                            stopAdvertisingAndAwait(cancelHeartbeat = false)
+                            startedLongRange = false
+                            startStatus = startAdvertisingSetAndAwait(
+                                advertiser = advertiser,
+                                advertiseData = advertiseData,
+                                durationTenMs = durationTenMs,
+                                useLongRange = false
+                            )
                         }
 
-                        override fun onStartFailure(errorCode: Int) {
-                            releaseStartWakeLock()
-                            Log.w(TAG, "BLE broadcast start failed with code: $errorCode")
-                            scope.launch {
-                                mutex.withLock { stopAdvertisingInternal(cancelHeartbeat = false) }
-                            }
-                            val errDesc = when (errorCode) {
-                                ADVERTISE_FAILED_DATA_TOO_LARGE -> if (isRu) "Пакет слишком велик" else "Data too large"
-                                ADVERTISE_FAILED_TOO_MANY_ADVERTISERS -> if (isRu) "Слишком много вещателей BLE" else "Too many advertisers"
-                                ADVERTISE_FAILED_ALREADY_STARTED -> if (isRu) "Вещание уже запущено" else "Already advertising"
-                                ADVERTISE_FAILED_INTERNAL_ERROR -> if (isRu) "Внутренняя ошибка Bluetooth" else "Internal Bluetooth error"
-                                ADVERTISE_FAILED_FEATURE_UNSUPPORTED -> if (isRu) "BLE-вещание не поддерживается" else "BLE advertising not supported"
-                                else -> if (isRu) "Код ошибки $errorCode" else "Error code $errorCode"
-                            }
-                            onStatus?.invoke(false, if (isRu) "Ошибка BLE: $errDesc" else "BLE error: $errDesc")
+                        // If controller reports TOO_MANY_ADVERTISERS, reclaim our own alarm ACK slot (if active) and retry once.
+                        if (startStatus == AdvertisingSetCallback.ADVERTISE_FAILED_TOO_MANY_ADVERTISERS) {
+                            Log.w(TAG, "BLE broadcast hit TOO_MANY_ADVERTISERS; reclaiming local slots and retrying once...")
+                            stopAlarmAckAndAwait()
+                            stopAdvertisingAndAwait(cancelHeartbeat = false)
+                            delay(RETRY_AFTER_TOO_MANY_MS)
+                            startStatus = startAdvertisingSetAndAwait(
+                                advertiser = advertiser,
+                                advertiseData = advertiseData,
+                                durationTenMs = durationTenMs,
+                                useLongRange = startedLongRange
+                            )
                         }
                     }
 
-                    val canUseLongRange = settings.useLongRange && isLongRangeSupported(adapter)
-                    if (canUseLongRange) {
-                        val setCallback = object : AdvertisingSetCallback() {
-                            override fun onAdvertisingSetStarted(advertisingSet: AdvertisingSet?, txPower: Int, status: Int) {
-                                if (status == AdvertisingSetCallback.ADVERTISE_SUCCESS) {
-                                    releaseStartWakeLock()
-                                    Log.i(TAG, "BLE Long Range (Coded PHY) broadcast started (${durationSec}s hw timeout) for reading ts=${reading.timestamp}")
-                                    _isBroadcasting.value = true
-                                    _broadcastEndTargetMs.value = System.currentTimeMillis() + burstDurationMs
-                                    onStatus?.invoke(true, if (isRu) "Long Range запущен ($durationSec сек)" else "Long Range started ($durationSec s)")
-                                } else {
-                                    Log.w(TAG, "BLE Long Range advertising set failed with status: $status. Falling back to Legacy 1M...")
-                                    scope.launch {
-                                        mutex.withLock {
-                                            stopAdvertisingInternal(cancelHeartbeat = false)
-                                            acquireShortStartWakeLock(context)
-                                            startLegacyAdvertising(advertiser, advertiseSettings, advertiseData, callback, isRu, onStatus)
-                                        }
-                                    }
-                                }
-                            }
+                    releaseStartWakeLock()
 
-                            override fun onAdvertisingEnabled(advertisingSet: AdvertisingSet?, enable: Boolean, status: Int) {
-                                if (!enable) {
-                                    Log.d(TAG, "BLE Long Range hardware burst timer completed")
-                                    val completedCallback = this
-                                    scope.launch {
-                                        mutex.withLock {
-                                            if (activeSetCallback === completedCallback) {
-                                                stopAdvertisingInternal(cancelHeartbeat = false)
-                                            }
-                                        }
-                                    }
+                    if (startStatus == AdvertisingSetCallback.ADVERTISE_SUCCESS) {
+                        val modeLabel = if (startedLongRange) "Long Range" else "Legacy 1M"
+                        val reuseLabel = if (reused) "reused" else "new"
+                        Log.i(TAG, "BLE $modeLabel ($reuseLabel) broadcast started (${durationSec}s hw timeout) for reading ts=${reading.timestamp}")
+                        _isBroadcasting.value = true
+                        _broadcastEndTargetMs.value = System.currentTimeMillis() + burstDurationMs
+                        val msg = if (startedLongRange) {
+                            if (isRu) "Long Range запущен ($durationSec сек)" else "Long Range started ($durationSec s)"
+                        } else {
+                            if (isRu) "Передача запущена ($durationSec сек)" else "Broadcast started ($durationSec s)"
+                        }
+                        dispatchStatus(onStatus, true, msg)
+
+                        // Lightweight UI state cleanup without destroying the reusable AdvertisingSet.
+                        cleanupBurstJob?.cancel()
+                        cleanupBurstJob = launch {
+                            delay(burstDurationMs + 500L)
+                            mutex.withLock {
+                                if (_isBroadcasting.value && System.currentTimeMillis() >= _broadcastEndTargetMs.value) {
+                                    _isBroadcasting.value = false
+                                    _broadcastEndTargetMs.value = 0L
+                                    Log.d(TAG, "BLE broadcast UI state cleared after ${burstDurationMs}ms burst (slot retained for reuse)")
                                 }
                             }
                         }
 
-                        val parameters = AdvertisingSetParameters.Builder()
-                            .setLegacyMode(false)
-                            .setConnectable(false)
-                            .setInterval(AdvertisingSetParameters.INTERVAL_LOW)
-                            .setTxPowerLevel(AdvertisingSetParameters.TX_POWER_HIGH)
-                            .setPrimaryPhy(BluetoothDevice.PHY_LE_CODED)
-                            .setSecondaryPhy(BluetoothDevice.PHY_LE_CODED)
-                            .build()
-
-                        activeSetCallback = setCallback
-                        currentAdvertiser = advertiser
-                        try {
-                            advertiser.startAdvertisingSet(parameters, advertiseData, null, null, null, durationTenMs, 0, setCallback)
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Exception starting AdvertisingSet, falling back to legacy: ${e.message}")
-                            startLegacyAdvertising(advertiser, advertiseSettings, advertiseData, callback, isRu, onStatus)
-                        }
+                        // Reset 5-minute fallback heartbeat without a 500ms polling ticker
+                        scheduleHeartbeat(300_000L)
                     } else {
-                        startLegacyAdvertising(advertiser, advertiseSettings, advertiseData, callback, isRu, onStatus)
+                        Log.w(TAG, "BLE broadcast start failed with code: $startStatus")
+                        _isBroadcasting.value = false
+                        _broadcastEndTargetMs.value = 0L
+                        dispatchStatus(onStatus, false, formatAdvertiseError(startStatus, isRu))
                     }
-
-                    _broadcastEndTargetMs.value = System.currentTimeMillis() + burstDurationMs
-
-                    // Lightweight state cleanup without WakeLock (hardware timer stops radio even during deep sleep)
-                    cleanupBurstJob?.cancel()
-                    cleanupBurstJob = launch {
-                        delay(burstDurationMs + 300L)
-                        mutex.withLock {
-                            if (_isBroadcasting.value || activeCallback != null || activeSetCallback != null) {
-                                stopAdvertisingInternal(cancelHeartbeat = false)
-                                Log.d(TAG, "BLE broadcast state cleaned up after ${burstDurationMs}ms burst")
-                            }
-                        }
-                    }
-
-                    // Reset 5-minute fallback heartbeat without a 500ms polling ticker
-                    scheduleHeartbeat(300_000L)
-
                 } catch (e: SecurityException) {
                     Log.w(TAG, "SecurityException starting BLE advertising: ${e.message}")
-                    stopAdvertisingInternal(cancelHeartbeat = false)
-                    onStatus?.invoke(false, if (isRu) "Ошибка безопасности: нет Bluetooth-доступа" else "Security error: Bluetooth access denied")
+                    stopAdvertisingAndAwait(cancelHeartbeat = false)
+                    dispatchStatus(onStatus, false, if (isRu) "Ошибка безопасности: нет Bluetooth-доступа" else "Security error: Bluetooth access denied")
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to start BLE advertising: ${e.message}")
-                    stopAdvertisingInternal(cancelHeartbeat = false)
-                    onStatus?.invoke(false, if (isRu) "Сбой запуска: ${e.message}" else "Launch error: ${e.message}")
+                    stopAdvertisingAndAwait(cancelHeartbeat = false)
+                    dispatchStatus(onStatus, false, if (isRu) "Сбой запуска: ${e.message}" else "Launch error: ${e.message}")
                 }
             }
         }
+    }
+
+    /**
+     * Updates payload and re-enables the already-registered AdvertisingSet with a new hardware duration.
+     * Returns true on success; returns false if no compatible set exists or if the set became stale
+     * (e.g. after Bluetooth toggle), so the caller can recreate it cleanly.
+     */
+    @android.annotation.SuppressLint("MissingPermission")
+    private suspend fun tryReuseAdvertisingSet(
+        advertiser: BluetoothLeAdvertiser,
+        advertiseData: AdvertiseData,
+        durationTenMs: Int,
+        useLongRange: Boolean
+    ): Boolean {
+        val existingSet = activeAdvertisingSet ?: return false
+        if (currentAdvertiser !== advertiser || activeSetIsLongRange != useLongRange) {
+            return false
+        }
+
+        return try {
+            // If currently transmitting, disable briefly before swapping payload and resetting hw timer.
+            if (_isBroadcasting.value) {
+                val disableDeferred = CompletableDeferred<Int>()
+                pendingEnableDeferred = disableDeferred
+                existingSet.enableAdvertising(false, 0, 0)
+                withTimeoutOrNull(STOP_AWAIT_TIMEOUT_MS) { disableDeferred.await() }
+                pendingEnableDeferred = null
+            }
+
+            val dataDeferred = CompletableDeferred<Int>()
+            pendingDataSetDeferred = dataDeferred
+            existingSet.setAdvertisingData(advertiseData)
+            val dataStatus = withTimeoutOrNull(DATA_UPDATE_AWAIT_TIMEOUT_MS) { dataDeferred.await() }
+            pendingDataSetDeferred = null
+            if (dataStatus != AdvertisingSetCallback.ADVERTISE_SUCCESS) {
+                Log.w(TAG, "Reusing AdvertisingSet failed on setAdvertisingData (status=$dataStatus); will recreate")
+                return false
+            }
+
+            val enableDeferred = CompletableDeferred<Int>()
+            pendingEnableDeferred = enableDeferred
+            existingSet.enableAdvertising(true, durationTenMs, 0)
+            val enableStatus = withTimeoutOrNull(START_AWAIT_TIMEOUT_MS) { enableDeferred.await() }
+            pendingEnableDeferred = null
+            if (enableStatus != AdvertisingSetCallback.ADVERTISE_SUCCESS) {
+                Log.w(TAG, "Reusing AdvertisingSet failed on enableAdvertising (status=$enableStatus); will recreate")
+                return false
+            }
+
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Exception reusing AdvertisingSet (${e.message}); will recreate")
+            pendingDataSetDeferred = null
+            pendingEnableDeferred = null
+            false
+        }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private suspend fun startAdvertisingSetAndAwait(
+        advertiser: BluetoothLeAdvertiser,
+        advertiseData: AdvertiseData,
+        durationTenMs: Int,
+        useLongRange: Boolean
+    ): Int {
+        val parameters = if (useLongRange) {
+            AdvertisingSetParameters.Builder()
+                .setLegacyMode(false)
+                .setConnectable(false)
+                .setInterval(AdvertisingSetParameters.INTERVAL_LOW)
+                .setTxPowerLevel(AdvertisingSetParameters.TX_POWER_HIGH)
+                .setPrimaryPhy(BluetoothDevice.PHY_LE_CODED)
+                .setSecondaryPhy(BluetoothDevice.PHY_LE_CODED)
+                .build()
+        } else {
+            AdvertisingSetParameters.Builder()
+                .setLegacyMode(true)
+                .setConnectable(false)
+                .setScannable(false)
+                .setInterval(AdvertisingSetParameters.INTERVAL_LOW)
+                .setTxPowerLevel(AdvertisingSetParameters.TX_POWER_HIGH)
+                .build()
+        }
+
+        val startDeferred = CompletableDeferred<Pair<AdvertisingSet?, Int>>()
+        val setCallback = object : AdvertisingSetCallback() {
+            override fun onAdvertisingSetStarted(advertisingSet: AdvertisingSet?, txPower: Int, status: Int) {
+                startDeferred.complete(advertisingSet to status)
+            }
+
+            override fun onAdvertisingSetStopped(advertisingSet: AdvertisingSet?) {
+                pendingStopDeferred?.complete(Unit)
+            }
+
+            override fun onAdvertisingDataSet(advertisingSet: AdvertisingSet?, status: Int) {
+                pendingDataSetDeferred?.complete(status)
+            }
+
+            override fun onAdvertisingEnabled(advertisingSet: AdvertisingSet?, enable: Boolean, status: Int) {
+                val waitingEnable = pendingEnableDeferred
+                if (waitingEnable != null && !waitingEnable.isCompleted) {
+                    waitingEnable.complete(status)
+                    return
+                }
+                if (!enable) {
+                    Log.d(TAG, "BLE hardware burst timer completed (slot retained for reuse)")
+                    val completedCallback = this
+                    scope.launch {
+                        mutex.withLock {
+                            if (activeSetCallback === completedCallback) {
+                                _isBroadcasting.value = false
+                                _broadcastEndTargetMs.value = 0L
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        activeSetCallback = setCallback
+        currentAdvertiser = advertiser
+        activeSetIsLongRange = useLongRange
+
+        try {
+            advertiser.startAdvertisingSet(parameters, advertiseData, null, null, null, durationTenMs, 0, setCallback)
+        } catch (e: Exception) {
+            Log.w(TAG, "Exception starting AdvertisingSet: ${e.message}")
+            activeSetCallback = null
+            activeAdvertisingSet = null
+            activeSetIsLongRange = null
+            currentAdvertiser = null
+            return AdvertisingSetCallback.ADVERTISE_FAILED_INTERNAL_ERROR
+        }
+
+        val result = withTimeoutOrNull(START_AWAIT_TIMEOUT_MS) { startDeferred.await() }
+        if (result == null) {
+            Log.w(TAG, "Timed out waiting for onAdvertisingSetStarted; cleaning up slot")
+            try {
+                advertiser.stopAdvertisingSet(setCallback)
+            } catch (_: Exception) {}
+            activeSetCallback = null
+            activeAdvertisingSet = null
+            activeSetIsLongRange = null
+            currentAdvertiser = null
+            return AdvertisingSetCallback.ADVERTISE_FAILED_INTERNAL_ERROR
+        }
+
+        val (startedSet, status) = result
+        if (status == AdvertisingSetCallback.ADVERTISE_SUCCESS && startedSet != null) {
+            activeAdvertisingSet = startedSet
+            return AdvertisingSetCallback.ADVERTISE_SUCCESS
+        }
+
+        // Start failed: Android already released the wrapper; clear local state without calling stopAdvertisingSet.
+        activeSetCallback = null
+        activeAdvertisingSet = null
+        activeSetIsLongRange = null
+        currentAdvertiser = null
+        return status
     }
 
     private fun scheduleHeartbeat(delayMs: Long) {
@@ -375,7 +554,7 @@ object BleBroadcaster {
         }
 
         if (reading != null) {
-            Log.i(TAG, "Triggering 5-minute fallback BLE heartbeat broadcast (12s burst)")
+            Log.i(TAG, "Triggering 5-minute fallback BLE heartbeat broadcast (15s burst)")
             broadcastReading(
                 context = ctx,
                 reading = reading,
@@ -483,7 +662,12 @@ object BleBroadcaster {
 
         scope.launch {
             alarmAckMutex.withLock {
+                val hadActiveAck = alarmAckCallback != null
                 stopAlarmAckInternal()
+                if (hadActiveAck) {
+                    delay(LEGACY_STOP_SETTLE_MS)
+                }
+
                 val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 val ackWakeLock = try {
                     pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TIRUp:BleAlarmAckWakeLock")?.apply {
@@ -501,7 +685,17 @@ object BleBroadcaster {
                     override fun onStartFailure(errorCode: Int) {
                         try { if (ackWakeLock?.isHeld == true) ackWakeLock.release() } catch (_: Exception) {}
                         Log.w(TAG, "BLE alarm ACK broadcast failed with code=$errorCode")
-                        scope.launch { alarmAckMutex.withLock { stopAlarmAckInternal() } }
+                        val failedCb = this
+                        scope.launch {
+                            alarmAckMutex.withLock {
+                                if (alarmAckCallback === failedCb) {
+                                    alarmAckCallback = null
+                                    alarmAckAdvertiser = null
+                                    alarmAckCleanupJob?.cancel()
+                                    alarmAckCleanupJob = null
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -511,13 +705,27 @@ object BleBroadcaster {
                     advertiser.startAdvertising(advertiseSettings, advertiseData, cb)
                     alarmAckCleanupJob = launch {
                         delay(burstDurationMs + 300L)
-                        alarmAckMutex.withLock { stopAlarmAckInternal() }
+                        alarmAckMutex.withLock {
+                            if (alarmAckCallback === cb) {
+                                stopAlarmAckInternal()
+                            }
+                        }
                     }
                 } catch (e: Exception) {
                     try { if (ackWakeLock?.isHeld == true) ackWakeLock.release() } catch (_: Exception) {}
                     Log.w(TAG, "Failed to start BLE alarm ACK broadcast: ${e.message}")
                     stopAlarmAckInternal()
                 }
+            }
+        }
+    }
+
+    private suspend fun stopAlarmAckAndAwait() {
+        alarmAckMutex.withLock {
+            val hadActiveAck = alarmAckCallback != null
+            stopAlarmAckInternal()
+            if (hadActiveAck) {
+                delay(LEGACY_STOP_SETTLE_MS)
             }
         }
     }
@@ -536,48 +744,43 @@ object BleBroadcaster {
     fun stopAdvertising() {
         scope.launch {
             mutex.withLock {
-                stopAdvertisingInternal(cancelHeartbeat = true)
+                stopAdvertisingAndAwait(cancelHeartbeat = true)
             }
         }
     }
 
     @android.annotation.SuppressLint("MissingPermission")
-    private fun startLegacyAdvertising(
-        advertiser: BluetoothLeAdvertiser,
-        advertiseSettings: AdvertiseSettings,
-        advertiseData: AdvertiseData,
-        callback: AdvertiseCallback,
-        isRu: Boolean,
-        onStatus: ((Boolean, String) -> Unit)?
-    ) {
-        try {
-            activeCallback = callback
-            currentAdvertiser = advertiser
-            advertiser.startAdvertising(advertiseSettings, advertiseData, callback)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to start legacy advertising: ${e.message}")
-            stopAdvertisingInternal(cancelHeartbeat = false)
-            onStatus?.invoke(false, if (isRu) "Ошибка запуска BLE: ${e.message}" else "BLE start error: ${e.message}")
+    private suspend fun stopAdvertisingAndAwait(cancelHeartbeat: Boolean = true) {
+        var stoppedSomething = false
+
+        val legacyCb = activeCallback
+        if (legacyCb != null) {
+            try {
+                currentAdvertiser?.stopAdvertising(legacyCb)
+                stoppedSomething = true
+            } catch (_: SecurityException) {
+            } catch (_: Exception) {}
+            activeCallback = null
         }
-    }
 
-    @android.annotation.SuppressLint("MissingPermission")
-    private fun stopAdvertisingInternal(cancelHeartbeat: Boolean = true) {
-        try {
-            activeCallback?.let { cb ->
-                currentAdvertiser?.stopAdvertising(cb)
-            }
-        } catch (_: SecurityException) {
-        } catch (_: Exception) {}
-        activeCallback = null
+        val setCb = activeSetCallback
+        if (setCb != null) {
+            val stopDeferred = CompletableDeferred<Unit>()
+            pendingStopDeferred = stopDeferred
+            try {
+                currentAdvertiser?.stopAdvertisingSet(setCb)
+                stoppedSomething = true
+                withTimeoutOrNull(STOP_AWAIT_TIMEOUT_MS) { stopDeferred.await() }
+            } catch (_: SecurityException) {
+            } catch (_: Exception) {}
+            pendingStopDeferred = null
+            activeSetCallback = null
+        }
 
-        try {
-            activeSetCallback?.let { cb ->
-                currentAdvertiser?.stopAdvertisingSet(cb)
-            }
-        } catch (_: SecurityException) {
-        } catch (_: Exception) {}
-        activeSetCallback = null
+        pendingDataSetDeferred = null
+        pendingEnableDeferred = null
+        activeAdvertisingSet = null
+        activeSetIsLongRange = null
         currentAdvertiser = null
         _isBroadcasting.value = false
         _broadcastEndTargetMs.value = 0L
@@ -589,6 +792,10 @@ object BleBroadcaster {
             _nextHeartbeatTargetMs.value = 0L
         }
         releaseStartWakeLock()
+
+        if (stoppedSomething) {
+            delay(POST_STOP_SETTLE_MS)
+        }
     }
 
     fun isBluetoothEnabled(context: Context): Boolean {

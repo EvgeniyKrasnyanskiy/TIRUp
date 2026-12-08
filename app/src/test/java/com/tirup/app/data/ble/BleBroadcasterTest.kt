@@ -87,4 +87,26 @@ class BleBroadcasterTest {
         assertEquals(100, BleBroadcaster.computeAdvertisingSetDurationTenMs(500L))
         assertEquals(65_535, BleBroadcaster.computeAdvertisingSetDurationTenMs(900_000L))
     }
+
+    @Test
+    fun testFormatAdvertiseErrorMessages() {
+        val tooManyRu = BleBroadcaster.formatAdvertiseError(
+            android.bluetooth.le.AdvertiseCallback.ADVERTISE_FAILED_TOO_MANY_ADVERTISERS,
+            isRu = true
+        )
+        assertTrue(tooManyRu.contains("Слишком много вещателей BLE"))
+        assertTrue(tooManyRu.contains("перезагрузите телефон"))
+
+        val tooManyEn = BleBroadcaster.formatAdvertiseError(
+            android.bluetooth.le.AdvertiseCallback.ADVERTISE_FAILED_TOO_MANY_ADVERTISERS,
+            isRu = false
+        )
+        assertTrue(tooManyEn.contains("Too many advertisers"))
+        assertTrue(tooManyEn.contains("reboot phone"))
+
+        assertEquals(
+            "Ошибка BLE: Код ошибки 99",
+            BleBroadcaster.formatAdvertiseError(99, isRu = true)
+        )
+    }
 }

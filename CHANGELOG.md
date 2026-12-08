@@ -20,6 +20,9 @@
 ### 🛠 Исправления приоритета каналов и стабильности BLE
 - **Исправлена блокировка Wi-Fi LAN и Nightscout более низким приоритетом BLE (`DataSourceFreshnessTracker`, `XdripLanManager`, `NightscoutStatusManager`):**
   - Добавлен трекер свежести замеров по источникам (`LOCAL_XDRIP > WIFI_LAN > NIGHTSCOUT_CLOUD > BLE_BRIDGE`). Свежие пакеты от `BLE_BRIDGE` (ранг 1) больше не пропускают опрос `WIFI_LAN` (ранг 3) и не оставляют значок Wi-Fi LAN зависшим в статусе `CONNECTING` (`WifiOff`).
+- **Устранена утечка аппаратных слотов BLE-вещателя и ошибка `ADVERTISE_FAILED_TOO_MANY_ADVERTISERS` (`BleBroadcaster`):**
+  - Переведён на переиспользование единого `AdvertisingSet` (`setAdvertisingData` + `enableAdvertising`) между пачками показаний вместо многократного создания и удаления вещателей — полностью исключена утечка 16 слотов в системном `BtGatt.AdvertiseManager` на Samsung/OEM-устройствах.
+  - Добавлено строгое ожидание `onAdvertisingSetStarted` / `onAdvertisingSetStopped` под `Mutex`, безопасная очистка при таймауте, однократный автоповтор при `TOO_MANY_ADVERTISERS` с освобождением локального слота Alarm ACK и гарантированный вывод `onStatus` на главном потоке.
 - **Повышена стабильность 1-минутного BLE-вещания (`BleBroadcaster`):**
   - Длительность импульса `BURST_1MIN_MS` увеличена с `6 с` до `10 с` при сохранении аппаратного таймера и короткого WakeLock (~37 мс), что перекрывает два полных цикла пониженного фонового сканирования OxygenOS/ColorOS.
 - **Исправлен подсчёт количества дней (+1 день) в предпросмотре и PDF-отчёте AGP (`AgpPdfGenerator`, `AgpSheetPreviewModal`, `ReportsScreen`):**
