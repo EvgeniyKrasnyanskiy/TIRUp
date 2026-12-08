@@ -36,6 +36,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
@@ -44,11 +45,13 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import com.tirup.app.domain.model.AiDailyQuotaUsage
 import androidx.compose.material3.DropdownMenu
@@ -218,13 +221,143 @@ fun AiAssistantDialog(
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
-                                state.activeModelBadge?.let { model ->
-                                    Text(
-                                        text = model,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ActionBlue,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                var showModelMenu by remember { mutableStateOf(false) }
+                                val selectedModel = state.selectedModel
+                                val badgeLabel = if (selectedModel == null) {
+                                    val autoPrefix = if (isRu) "Авто" else "Auto"
+                                    val current = state.activeModelBadge
+                                    if (!current.isNullOrBlank()) "$autoPrefix · $current" else autoPrefix
+                                } else {
+                                    selectedModel
+                                }
+                                Box {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable(enabled = state.hasApiKey && !state.isGenerating) {
+                                                showModelMenu = true
+                                            }
+                                            .padding(vertical = 1.dp, horizontal = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = badgeLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ActionBlue,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        if (state.hasApiKey) {
+                                            Icon(
+                                                imageVector = Icons.Default.ArrowDropDown,
+                                                contentDescription = null,
+                                                tint = ActionBlue,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+
+                                    DropdownMenu(
+                                        expanded = showModelMenu,
+                                        onDismissRequest = { showModelMenu = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = if (isRu) "Авто (лучшая доступная)" else "Auto (best available)",
+                                                    fontWeight = if (state.selectedModel == null) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (state.selectedModel == null) ActionBlue else MaterialTheme.colorScheme.onSurface
+                                                )
+                                            },
+                                            leadingIcon = if (state.selectedModel == null) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Check,
+                                                        contentDescription = null,
+                                                        tint = ActionBlue,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            } else null,
+                                            onClick = {
+                                                viewModel.selectModel(null)
+                                                showModelMenu = false
+                                            }
+                                        )
+                                        HorizontalDivider()
+                                        state.availableModels.forEach { modelId ->
+                                            val isSelected = state.selectedModel == modelId
+                                            val statusOk = state.modelStatuses[modelId] == 200
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = modelId,
+                                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                            color = if (isSelected) ActionBlue else MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                        if (statusOk) {
+                                                            Text(
+                                                                text = "●",
+                                                                fontSize = 8.sp,
+                                                                color = PrimaryEmerald
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                leadingIcon = if (isSelected) {
+                                                    {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Check,
+                                                            contentDescription = null,
+                                                            tint = ActionBlue,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                } else null,
+                                                onClick = {
+                                                    viewModel.selectModel(modelId)
+                                                    showModelMenu = false
+                                                }
+                                            )
+                                        }
+                                        HorizontalDivider()
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = if (state.isLoadingModels) {
+                                                        if (isRu) "Обновление списка…" else "Refreshing models…"
+                                                    } else {
+                                                        if (isRu) "Обновить список моделей" else "Refresh models"
+                                                    },
+                                                    color = ActionBlue,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                if (state.isLoadingModels) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(16.dp),
+                                                        strokeWidth = 2.dp,
+                                                        color = ActionBlue
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Refresh,
+                                                        contentDescription = null,
+                                                        tint = ActionBlue,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            },
+                                            enabled = !state.isLoadingModels,
+                                            onClick = {
+                                                viewModel.refreshAvailableModels(silent = false)
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }

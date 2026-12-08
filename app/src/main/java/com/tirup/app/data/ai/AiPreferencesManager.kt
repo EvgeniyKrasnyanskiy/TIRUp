@@ -170,6 +170,37 @@ class AiPreferencesManager(private val context: Context) {
     fun getLastSuccessfulModel(): String? {
         return prefs.getString(KEY_LAST_SUCCESSFUL_MODEL, null)
     }
+
+    fun saveSelectedModel(modelName: String?) {
+        if (modelName.isNullOrBlank()) {
+            prefs.edit().remove(KEY_SELECTED_MODEL).apply()
+        } else {
+            prefs.edit().putString(KEY_SELECTED_MODEL, modelName).apply()
+        }
+    }
+
+    fun getSelectedModel(): String? {
+        return prefs.getString(KEY_SELECTED_MODEL, null)
+    }
+
+    fun saveAvailableModels(models: List<String>) {
+        val arr = JSONArray()
+        models.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_AVAILABLE_MODELS, arr.toString()).apply()
+    }
+
+    fun getAvailableModels(): List<String> {
+        val raw = prefs.getString(KEY_AVAILABLE_MODELS, null) ?: return emptyList()
+        val result = mutableListOf<String>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i, "")
+                if (item.isNotBlank()) result.add(item)
+            }
+        } catch (_: Exception) {}
+        return result
+    }
     // endregion
 
     // region Daily Quota & Usage Tracking
@@ -332,6 +363,8 @@ class AiPreferencesManager(private val context: Context) {
         private const val KEY_FALLBACK_API_KEY = "key_fallback_gemini_api_key"
         private const val KEY_MODEL_STATUSES = "key_gemini_model_statuses"
         private const val KEY_LAST_SUCCESSFUL_MODEL = "key_last_successful_gemini_model"
+        private const val KEY_SELECTED_MODEL = "key_selected_gemini_model"
+        private const val KEY_AVAILABLE_MODELS = "key_available_gemini_models"
         private const val KEY_DAILY_USAGE_DATE = "key_ai_daily_usage_date"
         private const val KEY_DAILY_REQUESTS_COUNT = "key_ai_daily_requests_count"
         private const val KEY_DAILY_TOKENS_COUNT = "key_ai_daily_tokens_count"

@@ -39,6 +39,88 @@ object GeminiClient {
         val totalTokens: Int = 0
     )
 
+    suspend fun fetchAvailableModels(
+        apiKey: String
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        val trimmedKey = apiKey.trim()
+        if (trimmedKey.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("API key is empty"))
+        }
+
+        try {
+            val url = URL("$BASE_URL?key=$trimmedKey")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 12_000
+            }
+            val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_OK) {
+                val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                conn.disconnect()
+                val parsed = parseAvailableModelsJson(body)
+                Result.success(parsed)
+            } else {
+                conn.disconnect()
+                Result.failure(RuntimeException("HTTP $code"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    internal fun parseAvailableModelsJson(jsonStr: String): List<String> {
+        val result = mutableListOf<String>()
+        try {
+            val root = JSONObject(jsonStr)
+            val modelsArray = root.optJSONArray("models") ?: return emptyList()
+            val excludedTokens = listOf(
+                "embedding", "aqa", "imagen", "veo", "tts", "audio",
+                "robotics", "computer-use", "deep-research", "live", "nano", "learnlm"
+            )
+            for (i in 0 until modelsArray.length()) {
+                val obj = modelsArray.optJSONObject(i) ?: continue
+                val fullName = obj.optString("name", "")
+                if (!fullName.startsWith("models/gemini-")) continue
+                val modelId = fullName.removePrefix("models/")
+                if (excludedTokens.any { modelId.contains(it, ignoreCase = true) }) continue
+
+                val methods = obj.optJSONArray("supportedGenerationMethods") ?: continue
+                var supportsGenerate = false
+                for (j in 0 until methods.length()) {
+                    if (methods.optString(j) == "generateContent") {
+                        supportsGenerate = true
+                        break
+                    }
+                }
+                if (supportsGenerate) {
+                    result.add(modelId)
+                }
+            }
+        } catch (_: Exception) {
+            return emptyList()
+        }
+
+        val versionRegex = Regex("""gemini-(\d+)(?:\.(\d+))?""")
+        return result.distinct().sortedWith(
+            compareByDescending<String> { id ->
+                val match = versionRegex.find(id)
+                val major = match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                val minor = match?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+                major * 100 + minor
+            }.thenByDescending { id ->
+                when {
+                    id.contains("flash-lite", ignoreCase = true) -> 1
+                    id.contains("flash", ignoreCase = true) -> 3
+                    id.contains("pro", ignoreCase = true) -> 2
+                    else -> 0
+                }
+            }.thenBy { id ->
+                if (id.contains("preview", ignoreCase = true) || id.contains("exp", ignoreCase = true)) 1 else 0
+            }.thenBy { it }
+        )
+    }
+
     suspend fun testModels(
         apiKey: String,
         models: List<String> = DEFAULT_MODELS
@@ -96,9 +178,9 @@ object GeminiClient {
             return@withContext Result.failure(IllegalArgumentException("API key is empty"))
         }
 
-        // Build fallback chain: preferred first, then remaining
+        // Build fallback chain: preferred first (even if outside DEFAULT_MODELS), then remaining
         val orderedModels = mutableListOf<String>()
-        if (!preferredModel.isNullOrBlank() && models.contains(preferredModel)) {
+        if (!preferredModel.isNullOrBlank()) {
             orderedModels.add(preferredModel)
         }
         for (m in models) {

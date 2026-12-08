@@ -43,6 +43,9 @@ data class AiAssistantUiState(
     val attachedPhotoUri: Uri? = null,
     val attachedPhotoBase64: String? = null,
     val activeModelBadge: String? = null,
+    val selectedModel: String? = null, // null = Auto (highest available model)
+    val availableModels: List<String> = GeminiClient.DEFAULT_MODELS,
+    val isLoadingModels: Boolean = false,
     val dailyQuotaUsage: AiDailyQuotaUsage = AiDailyQuotaUsage(),
     val showKeyOnboarding: Boolean = false,
     val showDatePicker: Boolean = false,
@@ -71,6 +74,13 @@ class AiAssistantViewModel(
         val cachedMessages = aiPrefs.loadChatMessages()
         val statuses = aiPrefs.getModelStatuses()
         val lastModel = aiPrefs.getLastSuccessfulModel()
+        val selectedModel = aiPrefs.getSelectedModel()
+        val cachedModels = aiPrefs.getAvailableModels()
+        val mergedModels = if (cachedModels.isNotEmpty()) {
+            (cachedModels + GeminiClient.DEFAULT_MODELS).distinct()
+        } else {
+            GeminiClient.DEFAULT_MODELS
+        }
         val quotaUsage = aiPrefs.getDailyQuotaUsage()
 
         _uiState.update {
@@ -78,10 +88,61 @@ class AiAssistantViewModel(
                 hasApiKey = hasKey,
                 draftApiKey = apiKey,
                 modelStatuses = statuses,
-                activeModelBadge = lastModel,
+                selectedModel = selectedModel,
+                availableModels = mergedModels,
+                activeModelBadge = selectedModel ?: lastModel,
                 messages = cachedMessages,
                 dailyQuotaUsage = quotaUsage,
                 showKeyOnboarding = !hasKey
+            )
+        }
+
+        if (hasKey && cachedModels.isEmpty()) {
+            refreshAvailableModels(silent = true)
+        }
+    }
+
+    fun selectModel(modelName: String?) {
+        aiPrefs.saveSelectedModel(modelName)
+        _uiState.update {
+            it.copy(
+                selectedModel = modelName,
+                activeModelBadge = modelName ?: aiPrefs.getLastSuccessfulModel()
+            )
+        }
+    }
+
+    fun refreshAvailableModels(silent: Boolean = false) {
+        val apiKey = aiPrefs.getApiKey()
+        if (apiKey.isBlank()) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingModels = true) }
+            val result = GeminiClient.fetchAvailableModels(apiKey)
+            result.fold(
+                onSuccess = { fetched ->
+                    val merged = if (fetched.isNotEmpty()) {
+                        (fetched + GeminiClient.DEFAULT_MODELS).distinct()
+                    } else {
+                        GeminiClient.DEFAULT_MODELS
+                    }
+                    aiPrefs.saveAvailableModels(merged)
+                    _uiState.update {
+                        it.copy(
+                            availableModels = merged,
+                            isLoadingModels = false,
+                            snackbarMessage = if (!silent) "Список моделей обновлён (${merged.size})" else it.snackbarMessage
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingModels = false,
+                            snackbarMessage = if (!silent) "Не удалось обновить список моделей: ${err.message}" else it.snackbarMessage
+                        )
+                    }
+                }
             )
         }
     }
@@ -136,11 +197,12 @@ class AiAssistantViewModel(
                         hasApiKey = true,
                         draftApiKey = trimmed,
                         modelStatuses = results,
-                        activeModelBadge = workingModel ?: it.activeModelBadge,
+                        activeModelBadge = it.selectedModel ?: workingModel ?: it.activeModelBadge,
                         isTestSuccessful = true,
                         testStatusMessage = "Ключ успешно проверен и сохранён!"
                     )
                 }
+                refreshAvailableModels(silent = true)
             } else {
                 val hasLocationBlock = results.values.any { it == 400 }
                 val msg = if (hasLocationBlock) {
@@ -252,12 +314,19 @@ class AiAssistantViewModel(
             }
 
             val systemPrompt = AiGlycemicContextBuilder.buildSystemPrompt(userSettings, contextString)
+            val manualModel = currentState.selectedModel
+            val candidateModels = if (manualModel != null) {
+                (listOf(manualModel) + currentState.availableModels + GeminiClient.DEFAULT_MODELS).distinct()
+            } else {
+                GeminiClient.DEFAULT_MODELS
+            }
             val result = GeminiClient.generateContent(
                 apiKey = apiKey,
                 systemPrompt = systemPrompt,
                 userPrompt = text,
                 imageBase64 = photoBase64,
-                preferredModel = currentState.activeModelBadge
+                preferredModel = manualModel,
+                models = candidateModels
             )
 
             result.fold(
