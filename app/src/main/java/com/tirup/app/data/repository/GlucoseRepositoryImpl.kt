@@ -304,9 +304,7 @@ class GlucoseRepositoryImpl(
 
         // Batch delete collected duplicate IDs without shifting pagination cursor
         for (chunk in toDeleteIds.chunked(500)) {
-            for (id in chunk) {
-                readingDao.deleteById(id)
-            }
+            readingDao.deleteByIds(chunk)
         }
 
         if (toDeleteIds.isNotEmpty() && earliestModifiedTs != null && latestModifiedTs != null) {

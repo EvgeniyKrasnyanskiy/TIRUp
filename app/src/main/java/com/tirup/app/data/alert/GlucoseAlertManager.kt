@@ -2355,6 +2355,12 @@ object GlucoseAlertManager {
                     putExtra(PatientCriticalHypoActivity.EXTRA_GLUCOSE, glucoseDisplay)
                     putExtra(PatientCriticalHypoActivity.EXTRA_TREND, trendArrow)
                     putExtra(PatientCriticalHypoActivity.EXTRA_IS_TEST, title.contains("Тест", true) || title.contains("Test", true))
+                    val isRuIntent = title.any { it in '\u0400'..'\u04FF' }
+                    putExtra(PatientCriticalHypoActivity.EXTRA_IS_RU, isRuIntent)
+                    putExtra(
+                        PatientCriticalHypoActivity.EXTRA_UNIT_LABEL,
+                        if (glucoseDisplay.contains(".")) (if (isRuIntent) "ммоль/л" else "mmol/L") else (if (isRuIntent) "мг/дл" else "mg/dL")
+                    )
                     putExtra(PatientCriticalHypoActivity.EXTRA_PRIMARY_CONTACT_PHONE, primaryContactPhone)
                     putExtra(PatientCriticalHypoActivity.EXTRA_PRIMARY_CONTACT_NAME, primaryContactName)
                 }

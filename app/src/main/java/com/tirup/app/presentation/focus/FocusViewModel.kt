@@ -286,9 +286,9 @@ class FocusViewModel(
                 // Otherwise, calculate live predictive trend (e.g. "Быстро падает ... Возможна ГИПО в HH:mm")
                 val effectiveAlertBanner = alertBanner ?: run {
                     if (latest != null && recent.size >= 5) {
-                        val sorted = recent.sortedBy { it.timestamp }
+                        val last12Asc = recent.take(12).asReversed()
                         val prediction = GlucoseTrendPredictor.predictTrend(
-                            readings = sorted.takeLast(12),
+                            readings = last12Asc,
                             targetRanges = settings.targetRanges,
                             minutesAhead = 15,
                             useTingForHigh = settings.targetMode == TargetMode.TING

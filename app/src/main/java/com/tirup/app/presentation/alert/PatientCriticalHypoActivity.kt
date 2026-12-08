@@ -88,6 +88,9 @@ class PatientCriticalHypoActivity : ComponentActivity() {
         val glucoseDisplay = intent.getStringExtra(EXTRA_GLUCOSE) ?: "2.8"
         val trendArrow = intent.getStringExtra(EXTRA_TREND) ?: "⇊"
         val isTest = intent.getBooleanExtra(EXTRA_IS_TEST, false)
+        val isRu = intent.getBooleanExtra(EXTRA_IS_RU, true)
+        val unitLabel = intent.getStringExtra(EXTRA_UNIT_LABEL)
+            ?: if (glucoseDisplay.contains(".")) (if (isRu) "ммоль/л" else "mmol/L") else (if (isRu) "мг/дл" else "mg/dL")
         val primaryContactPhone = intent.getStringExtra(EXTRA_PRIMARY_CONTACT_PHONE) ?: ""
         val primaryContactName = intent.getStringExtra(EXTRA_PRIMARY_CONTACT_NAME) ?: ""
 
@@ -104,8 +107,10 @@ class PatientCriticalHypoActivity : ComponentActivity() {
             }
             PatientCriticalHypoScreen(
                 glucoseDisplay = glucoseDisplay,
+                unitLabel = unitLabel,
                 trendArrow = trendArrow,
                 isTest = isTest,
+                isRu = isRu,
                 primaryContactPhone = primaryContactPhone,
                 primaryContactName = primaryContactName,
                 onConfirmCarbs = {
@@ -149,6 +154,8 @@ class PatientCriticalHypoActivity : ComponentActivity() {
         const val EXTRA_GLUCOSE = "extra_glucose"
         const val EXTRA_TREND = "extra_trend"
         const val EXTRA_IS_TEST = "extra_is_test"
+        const val EXTRA_IS_RU = "extra_is_ru"
+        const val EXTRA_UNIT_LABEL = "extra_unit_label"
         const val EXTRA_PRIMARY_CONTACT_PHONE = "extra_primary_contact_phone"
         const val EXTRA_PRIMARY_CONTACT_NAME = "extra_primary_contact_name"
     }
@@ -157,8 +164,10 @@ class PatientCriticalHypoActivity : ComponentActivity() {
 @Composable
 fun PatientCriticalHypoScreen(
     glucoseDisplay: String,
+    unitLabel: String = "ммоль/л",
     trendArrow: String,
     isTest: Boolean,
+    isRu: Boolean = true,
     primaryContactPhone: String,
     primaryContactName: String,
     onConfirmCarbs: () -> Unit,
@@ -166,6 +175,7 @@ fun PatientCriticalHypoScreen(
     onClose: () -> Unit
 ) {
     var isCarbsConfirmed by rememberSaveable { mutableStateOf(false) }
+    var showConfirmCloseDialog by remember { mutableStateOf(false) }
     var remainingTimerSec by rememberSaveable { mutableIntStateOf(15 * 60) }
 
     // 15-minute countdown after carbs confirmation
@@ -189,21 +199,51 @@ fun PatientCriticalHypoScreen(
         label = "scale"
     )
 
-    // Pulsate screen background between dark slate and urgent emergency red until carbs confirmed
-    val strobeBgColor by infiniteTransition.animateColor(
-        initialValue = Color(0xFF07090E),
-        targetValue = Color(0xFF6B0E0E),
+    // Steady dark background for nocturnal readability; pulse card border instead of full-screen strobe
+    val borderPulseColor by infiniteTransition.animateColor(
+        initialValue = Color(0xFFDC2626),
+        targetValue = Color(0xFFFCA5A5),
         animationSpec = infiniteRepeatable(
-            animation = tween(600, easing = FastOutSlowInEasing),
+            animation = tween(700, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "strobe_bg"
+        label = "border_pulse"
     )
-    val currentBg = if (!isCarbsConfirmed) strobeBgColor else Color(0xFF07090E)
+
+    if (showConfirmCloseDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showConfirmCloseDialog = false },
+            title = {
+                Text(if (isRu) "Закрыть без приёма углеводов?" else "Close without confirming carbs?")
+            },
+            text = {
+                Text(
+                    if (isRu) "Вы ещё не подтвердили приём быстрых углеводов. Уверены, что хотите закрыть экран тревоги?"
+                    else "You haven't confirmed fast-acting carbs yet. Are you sure you want to close the rescue screen?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showConfirmCloseDialog = false
+                        onClose()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+                ) {
+                    Text(if (isRu) "Да, закрыть" else "Yes, close", color = Color.White)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showConfirmCloseDialog = false }) {
+                    Text(if (isRu) "Остаться" else "Stay")
+                }
+            }
+        )
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = currentBg
+        color = Color(0xFF07090E)
     ) {
         Box(
             modifier = Modifier
@@ -242,16 +282,24 @@ fun PatientCriticalHypoScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = if (isTest) "ТЕСТ: КРИТИЧЕСКАЯ ГИПОГЛИКЕМИЯ" else "КРИТИЧЕСКАЯ ГИПОГЛИКЕМИЯ!",
-                    color = Color(0xFFEF4444),
+                    text = if (isTest) {
+                        if (isRu) "ТЕСТ: КРИТИЧЕСКАЯ ГИПОГЛИКЕМИЯ" else "TEST: CRITICAL HYPOGLYCEMIA"
+                    } else {
+                        if (isRu) "КРИТИЧЕСКАЯ ГИПОГЛИКЕМИЯ!" else "CRITICAL HYPOGLYCEMIA!"
+                    },
+                    color = Color.White,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Black,
                     textAlign = TextAlign.Center
                 )
 
                 Text(
-                    text = if (isCarbsConfirmed) "Сирена отключена. Углеводы приняты." else "Срочно примите быстрые углеводы!",
-                    color = if (isCarbsConfirmed) Color(0xFF4ADE80) else Color(0xFF94A3B8),
+                    text = if (isCarbsConfirmed) {
+                        if (isRu) "Сирена отключена. Углеводы приняты." else "Siren silenced. Carbs confirmed."
+                    } else {
+                        if (isRu) "Срочно примите быстрые углеводы!" else "Take fast-acting carbs immediately!"
+                    },
+                    color = if (isCarbsConfirmed) Color(0xFF4ADE80) else Color(0xFFFCA5A5),
                     fontSize = 14.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = 4.dp, bottom = 16.dp)
@@ -261,7 +309,7 @@ fun PatientCriticalHypoScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.5.dp, Color(0xFFDC2626).copy(alpha = 0.6f), RoundedCornerShape(18.dp)),
+                        .border(2.5.dp, if (!isCarbsConfirmed) borderPulseColor else Color(0xFF22C55E), RoundedCornerShape(18.dp)),
                     colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1B2E).copy(alpha = 0.92f)),
                     shape = RoundedCornerShape(18.dp)
                 ) {
@@ -281,8 +329,8 @@ fun PatientCriticalHypoScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "ммоль/л",
-                                color = Color(0xFF94A3B8),
+                                text = unitLabel,
+                                color = Color(0xFFCBD5E1),
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -444,9 +492,11 @@ fun PatientCriticalHypoScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                 }
 
-                // Action 3: Close Window
+                // Action 3: Close Window (requires confirmation if carbs not yet confirmed)
                 Button(
-                    onClick = onClose,
+                    onClick = {
+                        if (isCarbsConfirmed || isTest) onClose() else showConfirmCloseDialog = true
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp),
@@ -461,7 +511,7 @@ fun PatientCriticalHypoScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Закрыть окно",
+                        text = if (isRu) "Закрыть окно" else "Close",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Medium,
                         color = Color.White

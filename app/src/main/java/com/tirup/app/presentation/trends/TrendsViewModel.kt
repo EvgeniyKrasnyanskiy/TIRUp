@@ -252,44 +252,46 @@ class TrendsViewModel(
         observeDataJob = viewModelScope.launch {
             combine(
                 _selectedPeriod,
-                _customDays,
-                glucoseRepository.getLatestReading()
-            ) { period, customDays, latestReading ->
-                Triple(period, customDays, latestReading)
-            }.flatMapLatest { (period, customDays, latestReading) ->
+                _customDays
+            ) { period, customDays ->
+                Pair(period, customDays)
+            }.flatMapLatest { (period, customDays) ->
                 val now = System.currentTimeMillis()
-                // Use latest reading timestamp or now as reference point
-                val referenceTime = latestReading?.timestamp ?: now
                 val effectiveDays = if (period == TrendPeriod.PERIOD_CUSTOM) customDays else period.days
 
-                val startTime = when {
+                val queryStartTime = when {
                     period == TrendPeriod.PERIOD_1D -> {
                         val cal = Calendar.getInstance().apply {
-                            timeInMillis = referenceTime
+                            timeInMillis = now
                             set(Calendar.HOUR_OF_DAY, 0)
                             set(Calendar.MINUTE, 0)
                             set(Calendar.SECOND, 0)
                             set(Calendar.MILLISECOND, 0)
                         }
-                        cal.timeInMillis
+                        minOf(cal.timeInMillis, now - (14L * 86400000L))
                     }
-                    effectiveDays > 0 -> referenceTime - (effectiveDays.toLong() * 86400000L)
+                    effectiveDays > 0 -> minOf(now - (effectiveDays.toLong() * 86400000L), now - (14L * 86400000L))
                     else -> 0L // All time
                 }
 
-                val endTime = if (effectiveDays > 0) {
-                    referenceTime + 86400000L
-                } else {
-                    Long.MAX_VALUE
-                }
-
-                // Query at least 14 days for weekly digest comparison
-                val digestStartTime = referenceTime - (14L * 86400000L)
-                val queryStartTime = if (effectiveDays > 0) minOf(startTime, digestStartTime) else 0L
-
-                glucoseRepository.getReadingsBetween(queryStartTime, endTime).combine(
+                glucoseRepository.getReadingsBetween(queryStartTime, Long.MAX_VALUE).combine(
                     settingsRepository.getSettings()
                 ) { allReadings, latestSettings ->
+                    val referenceTime = allReadings.lastOrNull()?.timestamp ?: System.currentTimeMillis()
+                    val startTime = when {
+                        period == TrendPeriod.PERIOD_1D -> {
+                            Calendar.getInstance().apply {
+                                timeInMillis = referenceTime
+                                set(Calendar.HOUR_OF_DAY, 0)
+                                set(Calendar.MINUTE, 0)
+                                set(Calendar.SECOND, 0)
+                                set(Calendar.MILLISECOND, 0)
+                            }.timeInMillis
+                        }
+                        effectiveDays > 0 -> referenceTime - (effectiveDays.toLong() * 86400000L)
+                        else -> 0L
+                    }
+                    val endTime = if (effectiveDays > 0) referenceTime + 86400000L else Long.MAX_VALUE
                     val periodReadings = if (effectiveDays > 0) {
                         allReadings.filter { it.timestamp in startTime..endTime }
                     } else {

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ShowChart
@@ -646,33 +647,71 @@ fun DailyGlucoseChart(
                                     }
                                 }
 
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    if (onDeleteTreatment != null) {
-                                        Icon(
-                                            imageVector = Icons.Default.Delete,
-                                            contentDescription = if (isRu) "Удалить метку" else "Delete mark",
-                                            tint = Color(0xFFEF4444),
-                                            modifier = Modifier
-                                                .size(18.dp)
-                                                .clickable {
-                                                    cluster.treatments.forEach { onDeleteTreatment(it.id) }
+                                var pendingDeleteConfirm by remember(cluster) { mutableStateOf(false) }
+                                if (pendingDeleteConfirm) {
+                                    androidx.compose.material3.AlertDialog(
+                                        onDismissRequest = { pendingDeleteConfirm = false },
+                                        title = { Text(if (isRu) "Удалить запись?" else "Delete entry?") },
+                                        text = {
+                                            Text(
+                                                if (isRu) "Удалить выбранную метку с графика?"
+                                                else "Delete this treatment mark from the chart?"
+                                            )
+                                        },
+                                        confirmButton = {
+                                            androidx.compose.material3.TextButton(
+                                                onClick = {
+                                                    pendingDeleteConfirm = false
+                                                    cluster.treatments.forEach { onDeleteTreatment?.invoke(it.id) }
                                                     selectedTreatmentCluster = null
                                                 }
-                                        )
+                                            ) {
+                                                Text(if (isRu) "Удалить" else "Delete", color = Color(0xFFEF4444))
+                                            }
+                                        },
+                                        dismissButton = {
+                                            androidx.compose.material3.TextButton(onClick = { pendingDeleteConfirm = false }) {
+                                                Text(if (isRu) "Отмена" else "Cancel")
+                                            }
+                                        }
+                                    )
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    if (onDeleteTreatment != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .clickable { pendingDeleteConfirm = true },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = if (isRu) "Удалить метку" else "Delete mark",
+                                                tint = Color(0xFFEF4444),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
 
-                                    Text(
-                                        text = "✕",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = onSurfaceVariant,
+                                    Box(
                                         modifier = Modifier
-                                            .clickable { selectedTreatmentCluster = null }
-                                            .padding(horizontal = 4.dp)
-                                    )
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .clickable { selectedTreatmentCluster = null },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "✕",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
 
@@ -1048,6 +1087,7 @@ fun DailyGlucoseChart(
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
+                            var didPinchZoom = false
                             do {
                                 val event = awaitPointerEvent()
                                 val pressedCount = event.changes.count { it.pressed }
@@ -1070,7 +1110,7 @@ fun DailyGlucoseChart(
                                         windowStartMinute = (windowStartMinute - panChange.x * minutesPerPx).coerceIn(0f, 1440f - visibleMinutes)
 
                                         event.changes.forEach { it.consume() }
-                                        onZoomHoursChange?.invoke((newVisible / 60f).roundToInt().coerceIn(1, 24))
+                                        didPinchZoom = true
                                     }
                                 } else if (pressedCount == 1) {
                                     // 2. Single-finger drag with Edge-Aware routing:
@@ -1099,6 +1139,9 @@ fun DailyGlucoseChart(
                                     }
                                 }
                             } while (event.changes.any { it.pressed })
+                            if (didPinchZoom) {
+                                onZoomHoursChange?.invoke((visibleMinutes / 60f).roundToInt().coerceIn(1, 24))
+                            }
                         }
                     }
             ) {
@@ -1287,11 +1330,13 @@ fun DailyGlucoseChart(
                                     val midY = (prevY + y) / 2f
                                     if (abs(x - prevX) >= 42f && midX in 0f..chartRight) {
                                         val durMin = (dtMs / 60_000L).toInt()
+                                        val hSuffix = if (isRu) "ч" else "h"
+                                        val mSuffix = if (isRu) "м" else "m"
                                         val gapLabel = if (durMin >= 60) {
                                             val h = durMin / 60
                                             val minPart = durMin % 60
-                                            if (minPart > 0) "${h}ч ${minPart}м" else "${h}ч"
-                                        } else "${durMin}м"
+                                            if (minPart > 0) "${h}${hSuffix} ${minPart}${mSuffix}" else "${h}${hSuffix}"
+                                        } else "${durMin}${mSuffix}"
                                         drawContext.canvas.nativeCanvas.drawText(
                                             "❓ $gapLabel",
                                             midX,

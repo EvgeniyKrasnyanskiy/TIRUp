@@ -1057,13 +1057,12 @@ fun FocusScreen(
         }
 
         // Quick Treatment Action Strip: [💬 Заметка] [🩸 Глюк] [🍞 Углеводы] [💉 Инсулин]
-        if (userSettings.nightscoutSettings.isEnabled) {
-            item {
-                QuickActionStrip(
-                    isRu = isRu,
-                    onOpenTreatment = { type -> activeTreatmentInput = type }
-                )
-            }
+        // Always available (saves locally in Room; also uploads to Nightscout if enabled)
+        item {
+            QuickActionStrip(
+                isRu = isRu,
+                onOpenTreatment = { type -> activeTreatmentInput = type }
+            )
         }
 
         // 3. Goal Compensator: Mode switcher (TIR/TING) moved here, target goals on second line
@@ -3368,7 +3367,7 @@ private fun HeroGlucoseCard(
                             modifier = Modifier.clickable { onIobClick() }
                         ) {
                             Text(
-                                text = String.format(Locale.US, "%.2f U", rawIob),
+                                text = String.format(Locale.US, if (isRu) "%.2f Ед" else "%.2f U", rawIob),
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.5.dp),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
@@ -3484,7 +3483,7 @@ private fun HeroGlucoseCard(
                             modifier = Modifier.clickable { onCobClick() }
                         ) {
                             Text(
-                                text = String.format(Locale.US, "%.0f C", rawCob),
+                                text = String.format(Locale.US, if (isRu) "%.0f г" else "%.0f g", rawCob),
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.5.dp),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,

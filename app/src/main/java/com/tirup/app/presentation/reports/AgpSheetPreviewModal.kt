@@ -80,7 +80,7 @@ fun AgpSheetPreviewModal(
     val patient = userSettings.patientProfile
     val isRu = userSettings.language.equals("RU", ignoreCase = true)
     val isMmol = userSettings.unit == GlucoseUnit.MMOL_L
-    val agpBins = AGPPercentilesCalculator.calculatePercentiles(readings, binsCount = 48)
+    val agpBins = remember(readings) { AGPPercentilesCalculator.calculatePercentiles(readings, binsCount = 48) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -519,7 +519,7 @@ fun AgpSheetPreviewModal(
                         hostState = snackbarHostState,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 70.dp, start = 12.dp, end = 12.dp)
+                            .padding(bottom = 128.dp, start = 12.dp, end = 12.dp)
                     )
                 }
             }
