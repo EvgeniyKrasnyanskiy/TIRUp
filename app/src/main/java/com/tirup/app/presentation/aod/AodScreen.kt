@@ -252,6 +252,8 @@ fun AodScreen(
 
     // Screen flashlight countdown (100 seconds auto-close, reset on any tap)
     var flashlightCountdownSec by rememberSaveable { mutableIntStateOf(100) }
+    // Rear hardware torch countdown (100 seconds auto-off safety timer, reset on brightness drag)
+    var rearTorchCountdownSec by rememberSaveable { mutableIntStateOf(100) }
     // Rear torch button visible for 3 seconds on tap during screen flashlight
     var isRearTorchButtonVisible by remember { mutableStateOf(false) }
     var rearTorchButtonCountdown by remember { mutableIntStateOf(3) }
@@ -275,6 +277,23 @@ fun AodScreen(
                 flashlightCountdownSec--
             }
             if (flashlightCountdownSec <= 0 && isFlashlightActive) {
+                isFlashlightActive = false
+                isFlashlightPaused = false
+                flashlightProgress = 0f
+                isRearTorchButtonVisible = false
+            }
+        }
+    }
+
+    LaunchedEffect(isRearTorchActive) {
+        if (isRearTorchActive) {
+            rearTorchCountdownSec = 100
+            while (isRearTorchActive && rearTorchCountdownSec > 0) {
+                delay(1000L)
+                rearTorchCountdownSec--
+            }
+            if (rearTorchCountdownSec <= 0 && isRearTorchActive) {
+                toggleRearTorch(false)
                 isFlashlightActive = false
                 isFlashlightPaused = false
                 flashlightProgress = 0f
@@ -448,6 +467,7 @@ fun AodScreen(
                         if (isRearTorchActive) {
                             rearTorchBrightness = (rearTorchBrightness - (dragAmount.y / 350f)).coerceIn(0.01f, 1.0f)
                             applyTorchBrightness(rearTorchBrightness)
+                            rearTorchCountdownSec = 100
                             isTorchBrightnessOverlayVisible = true
                             torchBrightnessOverlayTrigger = System.currentTimeMillis()
                         } else if (!isFlashlightActive) {
@@ -646,7 +666,14 @@ fun AodScreen(
                     }
                 }
 
-                // Rear torch illuminated icon in fingerprint scanner area (bottom center)
+                // Rear torch illuminated icon in fingerprint scanner area (bottom center) with 100s burning-down ring
+                val torchRingProgress by animateFloatAsState(
+                    targetValue = (rearTorchCountdownSec / 100f).coerceIn(0f, 1f),
+                    animationSpec = tween(durationMillis = 950, easing = LinearEasing),
+                    label = "rear_torch_ring"
+                )
+                val ringAlpha = rearTorchBrightness.coerceIn(0.3f, 1.0f)
+
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -654,30 +681,66 @@ fun AodScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xFF1E293B).copy(alpha = rearTorchBrightness.coerceIn(0.15f, 0.95f)),
-                        border = BorderStroke(2.dp, Color(0xFFF59E0B).copy(alpha = rearTorchBrightness.coerceIn(0.25f, 1.0f))),
-                        modifier = Modifier
-                            .size(76.dp)
-                            .clickable {
-                                toggleRearTorch(false)
-                            }
+                    Box(
+                        modifier = Modifier.size(82.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.FlashlightOn,
-                                contentDescription = stringResource(R.string.aod_rear_torch),
-                                tint = Color(0xFFF59E0B).copy(alpha = rearTorchBrightness.coerceIn(0.3f, 1.0f)),
-                                modifier = Modifier.size(38.dp)
+                        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                            val strokePx = 3.dp.toPx()
+                            val inset = strokePx / 2f
+                            val arcSize = androidx.compose.ui.geometry.Size(size.width - strokePx, size.height - strokePx)
+                            val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
+                            // Dim background track ring
+                            drawArc(
+                                color = Color(0xFF334155).copy(alpha = ringAlpha * 0.45f),
+                                startAngle = 0f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = arcSize,
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokePx)
                             )
+                            // Burning-down yellow countdown arc
+                            if (torchRingProgress > 0.001f) {
+                                drawArc(
+                                    color = Color(0xFFF59E0B).copy(alpha = ringAlpha),
+                                    startAngle = -90f,
+                                    sweepAngle = 360f * torchRingProgress,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = arcSize,
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                        width = strokePx,
+                                        cap = androidx.compose.ui.graphics.StrokeCap.Round
+                                    )
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFF1E293B).copy(alpha = rearTorchBrightness.coerceIn(0.15f, 0.95f)),
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clickable {
+                                    toggleRearTorch(false)
+                                }
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FlashlightOn,
+                                    contentDescription = stringResource(R.string.aod_rear_torch),
+                                    tint = Color(0xFFF59E0B).copy(alpha = ringAlpha),
+                                    modifier = Modifier.size(36.dp)
+                                )
+                            }
                         }
                     }
                     Text(
-                        text = "▲▼ 1–100%",
+                        text = "▲▼ 1–100% • ${rearTorchCountdownSec}${if (isRu) "с" else "s"}",
                         color = Color(0xFF888888).copy(alpha = rearTorchBrightness.coerceIn(0.2f, 0.8f)),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
