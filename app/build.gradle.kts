@@ -38,8 +38,8 @@ android {
         applicationId = "com.tirup.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 31
-        versionName = "1.0.8"
+        versionCode = 32
+        versionName = "1.0.9"
 
         resourceConfigurations += listOf("ru", "en")
 
