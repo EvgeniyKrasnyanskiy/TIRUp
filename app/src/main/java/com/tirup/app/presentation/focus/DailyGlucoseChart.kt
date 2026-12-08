@@ -174,8 +174,9 @@ internal fun clusterNoteTreatments(
     treatments: List<Treatment>,
     thresholdMs: Long = 5 * 60 * 1000L
 ): List<TreatmentCluster> {
-    val items = treatments.filter { it.isNoteOnly }
-        .sortedBy { it.timestamp }
+    val items = treatments.filter {
+        it.isNoteOnly && it.notes?.contains(com.tirup.app.data.alert.AlarmSyncProtocol.NOTE_PREFIX) != true
+    }.sortedBy { it.timestamp }
     if (items.isEmpty()) return emptyList()
 
     val clusters = mutableListOf<TreatmentCluster>()

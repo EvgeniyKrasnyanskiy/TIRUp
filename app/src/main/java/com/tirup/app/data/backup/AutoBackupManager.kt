@@ -1886,6 +1886,10 @@ object AutoBackupManager {
                     val notes = parts.getOrNull(4)?.takeIf { it.isNotBlank() }
                     val source = parts.getOrNull(5)?.takeIf { it.isNotBlank() } ?: "XDRIP"
 
+                    if (notes?.contains(com.tirup.app.data.alert.AlarmSyncProtocol.NOTE_PREFIX) == true) {
+                        continue
+                    }
+
                     if (ts > 0L && (insulin != null || carbs != null || notes != null)) {
                         batch.add(
                             TreatmentEntity(

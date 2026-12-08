@@ -318,7 +318,7 @@ class AiAssistantViewModel(
             val candidateModels = if (manualModel != null) {
                 (listOf(manualModel) + currentState.availableModels + GeminiClient.DEFAULT_MODELS).distinct()
             } else {
-                GeminiClient.DEFAULT_MODELS
+                (currentState.availableModels + GeminiClient.DEFAULT_MODELS).distinct()
             }
             val result = GeminiClient.generateContent(
                 apiKey = apiKey,

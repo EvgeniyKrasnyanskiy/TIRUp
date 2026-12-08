@@ -66,7 +66,7 @@ object BleObserverManager {
     private const val SILENCE_TIMEOUT_MS = 3 * 60 * 1000L // 3 minutes without packet triggers reactive restart + HCI kick
     private const val PROACTIVE_RESET_INTERVAL_MS = 195_000L // 3m 15s continuous scan triggers proactive reset BEFORE Oplus/ColorOS 5-min downgraded scan
 
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val scope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
 
     private var appContext: Context? = null
@@ -75,6 +75,7 @@ object BleObserverManager {
 
     private var scanner: BluetoothLeScanner? = null
     private var activeCallback: ScanCallback? = null
+    @Volatile
     private var isScanning = false
     @Volatile
     private var isBoostActive = false

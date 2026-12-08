@@ -25,6 +25,10 @@
   - Добавлено строгое ожидание `onAdvertisingSetStarted` / `onAdvertisingSetStopped` под `Mutex`, безопасная очистка при таймауте, однократный автоповтор при `TOO_MANY_ADVERTISERS` с освобождением локального слота Alarm ACK и гарантированный вывод `onStatus` на главном потоке.
 - **Повышена стабильность 1-минутного BLE-вещания (`BleBroadcaster`):**
   - Длительность импульса `BURST_1MIN_MS` увеличена с `6 с` до `10 с` при сохранении аппаратного таймера и короткого WakeLock (~37 мс), что перекрывает два полных цикла пониженного фонового сканирования OxygenOS/ColorOS.
+- **Исправления безопасности тревог, утечки `TIRUP_ACK` и стабильности по итогам аудита (`GlucoseAlertManager`, `AlarmSyncManager`, `TreatmentDao`, `BleBroadcaster`, `BleObserverManager`, `GlucoseMetricsCalculator`):**
+  - Устранён цикл сирены при критической гипо (`< 2.8 ммоль/л`) во время snooze (сброс `snoozedHypoUntilMs` + соблюдение 5-мин cooldown), сброс второстепенных тревог (батарея, потеря сигнала) больше не отменяет критическую гипо и таймер SOS-SMS, исправлено распознавание английской `PROLONGED HYPO`.
+  - Полная сквозная фильтрация и очистка служебных заметок `TIRUP_ACK|v1|...` в Room (`TreatmentDao`), репозитории, графике и импорте CSV; исправлена подпись Nightscout/LAN ACK собственным `apiSecret`, отмена 1-hop ретрансляции заблокированного критического ACK и гонка запуска временных слушателей.
+  - Исправлены самоотмена `BleBroadcaster.triggerFallbackHeartbeat()`, отсутствие `SupervisorJob()` в `BleObserverManager.scope`, баг единиц `nightSd` в `мг/дл` и защита от `NaN` в `GeminiClient`.
 - **Переключатель моделей ИИ-ассистента в шапке (`GeminiClient`, `AiPreferencesManager`, `AiAssistantViewModel`, `AiAssistantDialog`):**
   - Бейдж модели в шапке ИИ-ассистента стал кликабельным: открывает меню выбора между режимом **«Авто (лучшая доступная)»** и ручным выбором конкретной модели.
   - Добавлена загрузка актуального списка `generateContent`-моделей напрямую из Google Gemini API (`GET /v1beta/models`) с кешированием и кнопкой обновления.

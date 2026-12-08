@@ -943,14 +943,23 @@ object GlucoseAlertManager {
     ) {
         val effectiveMask = if (scopeMask == 0) AlarmSyncScope.ALL else scopeMask
         val wasCritHypo = isCriticalHypoAlarmActive.get()
+        val affectsHypo = (effectiveMask and AlarmSyncScope.HYPO) != 0
+        val affectsCriticalTier = (effectiveMask and (AlarmSyncScope.HYPO or AlarmSyncScope.HYPER)) != 0
         Log.i(TAG, "acknowledgeAndSnoozeAlert scope=$effectiveMask snoozeMin=$snoozeMinutes fromUser=$fromUser fromRemote=$fromRemote")
 
-        cancelEmergencySmsTimer(context)
-        isCriticalAlarmActive = false
-        isCriticalHypoAlarmActive.set(false)
-        _criticalAlarmActiveFlow.value = false
-        activeAlertScopeMask.set(0)
-        MedicalSoundPlayer.stopAll()
+        if (affectsHypo) {
+            cancelEmergencySmsTimer(context)
+            isCriticalHypoAlarmActive.set(false)
+        }
+        if (affectsCriticalTier) {
+            isCriticalAlarmActive = false
+            _criticalAlarmActiveFlow.value = false
+        }
+        val remainingMask = activeAlertScopeMask.get() and effectiveMask.inv()
+        activeAlertScopeMask.set(remainingMask)
+        if (affectsCriticalTier || !isCriticalAlarmActive) {
+            MedicalSoundPlayer.stopAll()
+        }
 
         try {
             flashJob?.cancel()
@@ -1026,9 +1035,9 @@ object GlucoseAlertManager {
                 context = context,
                 scopeMask = effectiveMask,
                 snoozeMinutes = snoozeMinutes,
-                isCriticalHypo = wasCritHypo || ((effectiveMask and AlarmSyncScope.HYPO) != 0)
+                isCriticalHypo = wasCritHypo
             )
-        } else {
+        } else if (!isCriticalAlarmActive) {
             AlarmSyncManager.stopActiveAlarmListeners()
         }
     }
@@ -1036,12 +1045,13 @@ object GlucoseAlertManager {
     /**
      * Applies an authenticated remote ACK received from Master or another Follower,
      * honoring the optional Master Critical Hypo clinical safety guardrail.
+     * Returns true if applied, false if ignored or blocked by Master safety protection.
      */
     fun applyRemoteAlarmAck(
         context: Context,
         packet: AlarmAckPacket,
         transport: AlarmSyncTransport
-    ) {
+    ): Boolean {
         val app = context.applicationContext as? com.tirup.app.TirupApplication
         val settings = try {
             kotlinx.coroutines.runBlocking {
@@ -1049,16 +1059,17 @@ object GlucoseAlertManager {
             }
         } catch (_: Exception) {
             null
-        } ?: return
+        } ?: return false
 
         val alerts = settings.alertSettings
-        if (!alerts.isAlarmSyncEnabled) return
+        if (!alerts.isAlarmSyncEnabled) return false
 
         val ble = settings.bleBridgeSettings
         val isDeviceMaster = ble.role == com.tirup.app.domain.model.BleBridgeRole.BROADCASTER ||
             (ble.role != com.tirup.app.domain.model.BleBridgeRole.OBSERVER && !alerts.isCaregiverRole)
 
-        if (AlarmSyncProtocol.shouldProtectMasterCriticalHypo(
+        val affectsHypo = (packet.scopeMask and AlarmSyncScope.HYPO) != 0
+        if (affectsHypo && AlarmSyncProtocol.shouldProtectMasterCriticalHypo(
                 isDeviceMaster = isDeviceMaster,
                 isLocalCriticalHypoActive = isCriticalHypoAlarmActive.get(),
                 allowRemoteCriticalHypoDismissal = alerts.allowRemoteCriticalHypoDismissal
@@ -1068,7 +1079,7 @@ object GlucoseAlertManager {
                 TAG,
                 "Blocked remote critical hypo dismissal on Master via $transport (safety protection enabled; patient must confirm locally)"
             )
-            return
+            return false
         }
 
         acknowledgeAndSnoozeAlert(
@@ -1078,6 +1089,7 @@ object GlucoseAlertManager {
             fromUser = true,
             fromRemote = true
         )
+        return true
     }
 
     /**
@@ -1611,9 +1623,10 @@ object GlucoseAlertManager {
         val latest = sorted.last()
         val isRu = settings.language.equals("RU", ignoreCase = true)
 
-        // Safety Guard (Issue #1): Auto-dismiss if phone is actively used ONLY if NOT in severe hypo
+        // Safety Guard (Issue #1): Auto-dismiss locally if phone is actively used ONLY if NOT in severe hypo.
+        // Do NOT broadcast remote ACK to caregivers (fromUser = false) since user did not explicitly acknowledge.
         if (isCriticalAlarmActive && isPhoneInActiveUse(context) && latest.valueMmol >= alerts.criticalLowThresholdMmol) {
-            dismissCriticalAlarm(context, fromUser = true)
+            dismissCriticalAlarm(context, fromUser = false)
         }
 
         val tirLow = targetRanges.tirLowMmol
@@ -1716,18 +1729,20 @@ object GlucoseAlertManager {
         val delta = if (sorted.size >= 2) latest.valueMmol - sorted[sorted.size - 2].valueMmol else 0.0
         val isDroppingDangerously = (delta <= -0.3) || (latest.valueMmol < 2.8 && delta <= 0.0)
 
+        val cooldownElapsed = now - lastHypoAlertTimestamp.get() >= 5 * 60000L
         val shouldTriggerHypo = if (isUnderSnooze) {
-            isDroppingDangerously // break snooze early if plummeting!
+            isDroppingDangerously && cooldownElapsed // break snooze early if plummeting, respecting 5m cooldown
         } else if (ackTimestamp > 0) {
             true // 15-min snooze expired!
         } else {
             // No reaction from user yet: repeat every 5 minutes!
-            now - lastHypoAlertTimestamp.get() >= 5 * 60000L
+            cooldownElapsed
         }
 
         if (shouldTriggerHypo) {
             lastHypoAlertTimestamp.set(now)
             userAcknowledgedHypoTimestamp.set(0L) // reset so repeats in 5m if no reaction
+            snoozedHypoUntilMs.set(0L) // clear explicit snooze when broken early or expired
 
             val title = if (isExtremeLow) {
                 if (isRu) "🚨 ЭКСТРЕМАЛЬНО НИЗКИЙ САХАР!" else "🚨 EXTREMELY LOW GLUCOSE!"
@@ -2309,6 +2324,7 @@ object GlucoseAlertManager {
             _criticalAlarmActiveFlow.value = true
 
             val isHypo = (title.contains("гипо", true) ||
+                    title.contains("hypo", true) ||
                     title.contains("низкий", true) ||
                     title.contains("low", true) ||
                     title.contains("Тест", true) ||
@@ -2381,7 +2397,10 @@ object GlucoseAlertManager {
                 MedicalSoundPlayer.CriticalToneType.EXTRA_HYPO -> MedicalSoundPlayer.playExtraHypoSiren()
                 MedicalSoundPlayer.CriticalToneType.EXTRA_HYPER -> MedicalSoundPlayer.playExtraHyperAlarm()
                 MedicalSoundPlayer.CriticalToneType.STANDARD -> {
-                    if (title.contains("гипо", ignoreCase = true) || title.contains("low", ignoreCase = true)) {
+                    if (title.contains("гипо", ignoreCase = true) ||
+                        title.contains("hypo", ignoreCase = true) ||
+                        title.contains("low", ignoreCase = true)
+                    ) {
                         MedicalSoundPlayer.playProlongedHypoAlert(volumePercent)
                     } else {
                         MedicalSoundPlayer.playProlongedHyperAlert(volumePercent)

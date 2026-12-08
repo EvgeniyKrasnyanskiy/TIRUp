@@ -354,7 +354,7 @@ object GeminiClient {
                     val carbs = json.optDouble("carbs_g", 0.0)
                     val protein = json.optDouble("protein_g", 0.0)
                     val fat = json.optDouble("fat_g", 0.0)
-                    val bu = if (json.has("bu")) json.optDouble("bu") else null
+                    val bu = if (json.has("bu") && !json.isNull("bu")) json.optDouble("bu").takeIf { !it.isNaN() } else null
                     val comment = json.optString("comment", "")
                     estimation = AiFoodEstimation(
                         title = title,
@@ -379,7 +379,7 @@ object GeminiClient {
                     val carbs = json.optDouble("carbs_g", 0.0)
                     val protein = json.optDouble("protein_g", 0.0)
                     val fat = json.optDouble("fat_g", 0.0)
-                    val bu = if (json.has("bu")) json.optDouble("bu") else null
+                    val bu = if (json.has("bu") && !json.isNull("bu")) json.optDouble("bu").takeIf { !it.isNaN() } else null
                     val comment = json.optString("comment", "")
                     estimation = AiFoodEstimation(
                         title = title,

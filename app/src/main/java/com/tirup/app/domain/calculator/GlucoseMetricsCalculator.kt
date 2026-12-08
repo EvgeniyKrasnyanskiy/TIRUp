@@ -627,7 +627,7 @@ object GlucoseMetricsCalculator {
                 String.format(Locale.US, "Ночные подъёмы сахара: TAR %.0f%%, TIR %.0f%%, SD %s", nightTar, nightTir, nightSdFormatted),
                 "цель TAR <25%, TIR ≥70%"
             )
-            nightSd > (if (isMmol) 1.5 else (1.5 * MGDL_FACTOR)) -> Pair(
+            nightSd > 1.5 -> Pair(
                 String.format(Locale.US, "Повышена вариабельность: SD %s, TIR %.0f%%", nightSdFormatted, nightTir),
                 "цель $nightSdTargetFormatted, TIR ≥70%"
             )
@@ -658,7 +658,7 @@ object GlucoseMetricsCalculator {
                 String.format(Locale.US, "Night glucose climbs: TAR %.0f%%, TIR %.0f%%, SD %s", nightTar, nightTir, nightSdFormatted),
                 "target TAR <25%, TIR ≥70%"
             )
-            nightSd > (if (isMmol) 1.5 else (1.5 * MGDL_FACTOR)) -> Pair(
+            nightSd > 1.5 -> Pair(
                 String.format(Locale.US, "High variability: SD %s, TIR %.0f%%", nightSdFormatted, nightTir),
                 "target $nightSdTargetFormatted, TIR ≥70%"
             )

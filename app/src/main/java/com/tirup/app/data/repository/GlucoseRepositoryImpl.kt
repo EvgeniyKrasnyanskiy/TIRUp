@@ -248,11 +248,19 @@ class GlucoseRepositoryImpl(
     }
 
     override suspend fun insertTreatment(treatment: Treatment): Long = withContext(Dispatchers.IO) {
+        if (treatment.notes?.contains(com.tirup.app.data.alert.AlarmSyncProtocol.NOTE_PREFIX) == true) {
+            return@withContext -1L
+        }
         treatmentDao.insert(TreatmentEntity.fromDomain(treatment))
     }
 
     override suspend fun insertTreatmentsBatch(treatments: List<Treatment>) = withContext(Dispatchers.IO) {
-        treatmentDao.insertBatch(treatments.map { TreatmentEntity.fromDomain(it) })
+        val filtered = treatments.filter {
+            it.notes?.contains(com.tirup.app.data.alert.AlarmSyncProtocol.NOTE_PREFIX) != true
+        }
+        if (filtered.isNotEmpty()) {
+            treatmentDao.insertBatch(filtered.map { TreatmentEntity.fromDomain(it) })
+        }
     }
 
     override suspend fun purgeDuplicateReadings(): Int = withContext(Dispatchers.IO) {

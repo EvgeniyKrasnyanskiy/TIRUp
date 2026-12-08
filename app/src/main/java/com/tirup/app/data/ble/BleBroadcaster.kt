@@ -540,8 +540,6 @@ object BleBroadcaster {
     }
 
     private suspend fun triggerFallbackHeartbeat() {
-        // Postpone next trigger to prevent repeated executions
-        scheduleHeartbeat(300_000L)
         val ctx = appContext ?: return
         val cachedSettings = lastSettingsCache
         if (cachedSettings?.role != BleBridgeRole.BROADCASTER) return
@@ -553,7 +551,11 @@ object BleBroadcaster {
             reading = recent
         }
 
-        if (reading != null) {
+        // Schedule next trigger AFTER suspend work completes so we never cancel our own coroutine
+        scheduleHeartbeat(300_000L)
+
+        val twoHoursMs = 2 * 60 * 60 * 1000L
+        if (reading != null && (System.currentTimeMillis() - reading.timestamp) <= twoHoursMs) {
             Log.i(TAG, "Triggering 5-minute fallback BLE heartbeat broadcast (15s burst)")
             broadcastReading(
                 context = ctx,
@@ -790,6 +792,7 @@ object BleBroadcaster {
             heartbeatJob?.cancel()
             heartbeatJob = null
             _nextHeartbeatTargetMs.value = 0L
+            lastSettingsCache = null
         }
         releaseStartWakeLock()
 

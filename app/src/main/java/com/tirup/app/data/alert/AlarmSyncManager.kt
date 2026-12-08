@@ -77,9 +77,9 @@ object AlarmSyncManager {
 
     private var nightscoutFastPollJob: Job? = null
 
-    /** Callback invoked when a verified remote ACK should silence/snooze local alerts. */
+    /** Callback invoked when a verified remote ACK should silence/snooze local alerts. Returns true if applied. */
     @Volatile
-    var remoteAckHandler: ((Context, AlarmAckPacket, AlarmSyncTransport) -> Unit)? = null
+    var remoteAckHandler: ((Context, AlarmAckPacket, AlarmSyncTransport) -> Boolean)? = null
 
     @Volatile
     private var cachedSenderId: Int = 0
@@ -106,11 +106,13 @@ object AlarmSyncManager {
      */
     fun onLocalAlarmTriggered(context: Context, scopeMask: Int, isCriticalHypo: Boolean) {
         val appCtx = context.applicationContext
-        activeAlarmSinceMs.set(System.currentTimeMillis())
+        val triggerToken = System.currentTimeMillis().coerceAtLeast(1L)
+        activeAlarmSinceMs.set(triggerToken)
 
         scope.launch {
             val settings = loadCurrentSettings(appCtx) ?: return@launch
             if (!settings.alertSettings.isAlarmSyncEnabled) return@launch
+            if (activeAlarmSinceMs.get() != triggerToken) return@launch
 
             Log.i(TAG, "Opening temporary alarm-sync listeners (scope=$scopeMask, critHypo=$isCriticalHypo)")
 
@@ -121,13 +123,13 @@ object AlarmSyncManager {
             }
 
             // 2. Local Wi-Fi LAN temporary UDP listener (port 17585)
-            if (isWifiConnected(appCtx)) {
+            if (activeAlarmSinceMs.get() == triggerToken && isWifiConnected(appCtx)) {
                 startTemporaryLanUdpListener(appCtx, settings)
             }
 
             // 3. Nightscout fast ACK poller while alarm is actively ringing
             val ns = settings.nightscoutSettings
-            if (ns.isEnabled && ns.isValidUrl) {
+            if (activeAlarmSinceMs.get() == triggerToken && ns.isEnabled && ns.isValidUrl) {
                 startTemporaryNightscoutAckPoller(appCtx, settings)
             }
         }
@@ -187,7 +189,7 @@ object AlarmSyncManager {
             val ns = settings.nightscoutSettings
             if (ns.isEnabled && ns.isValidUrl && ns.apiSecret.isNotBlank()) {
                 launch {
-                    val secret = resolvePrimarySharedSecret(settings)
+                    val secret = ns.apiSecret.trim()
                     val note = AlarmSyncProtocol.encodeTextAck(packet, secret)
                     val res = NightscoutUploadManager.uploadTreatment(
                         settings = ns,
@@ -246,7 +248,11 @@ object AlarmSyncManager {
                 "Applying remote alarm ACK via $transport: scope=${packet.scopeMask}, snooze=${packet.snoozeMinutes}m, fromMaster=${packet.isFromMaster}, sender=${packet.senderId}"
             )
 
-            remoteAckHandler?.invoke(appCtx, packet, transport)
+            val applied = remoteAckHandler?.invoke(appCtx, packet, transport) ?: false
+            if (!applied) {
+                Log.i(TAG, "Remote alarm ACK was not applied locally (safety gate/disabled); skipping BLE relay")
+                return@launch
+            }
 
             // 1-hop BLE relay on Master: if a Follower dismissed the alarm and Master received it
             // (over BLE, Wi-Fi LAN, or Nightscout), Master re-broadcasts once over BLE so other Followers
@@ -408,7 +414,9 @@ object AlarmSyncManager {
     }
 
     private suspend fun sendLanUdpBurst(context: Context, packet: AlarmAckPacket, settings: UserSettings) {
-        val secret = resolvePrimarySharedSecret(settings)
+        val secret = settings.xdripLanSettings.apiSecret.trim().ifBlank {
+            settings.bleBridgeSettings.familyPin.takeIf { it.length == 3 } ?: resolvePrimarySharedSecret(settings)
+        }
         val bytes = AlarmSyncProtocol.encodeLanUdpAck(packet, secret)
         val targets = linkedSetOf<String>()
 
