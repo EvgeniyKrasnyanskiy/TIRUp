@@ -124,9 +124,9 @@ class AgpPdfGenerator(private val context: Context) {
             val displayDays = if (effectiveDays > 0) minOf(statistics.daysCount, effectiveDays) else statistics.daysCount
 
             val metaLine = if (isRu) {
-                "Период: $periodName ($dateRangeStr) • Активное время CGM: ${String.format(Locale.US, "%.1f%%", statistics.activeTimePercent)} • Дней: $displayDays • Измерений: ${statistics.totalCount}"
+                "Период: $periodName ($dateRangeStr) • Активное время CGM: ${String.format(Locale.US, "%.1f%%", statistics.activeTimePercent)} • Измерений: ${statistics.totalCount}"
             } else {
-                "Period: $periodName ($dateRangeStr) • Active CGM Time: ${String.format(Locale.US, "%.1f%%", statistics.activeTimePercent)} • Days: $displayDays • Readings: ${statistics.totalCount}"
+                "Period: $periodName ($dateRangeStr) • Active CGM Time: ${String.format(Locale.US, "%.1f%%", statistics.activeTimePercent)} • Readings: ${statistics.totalCount}"
             }
             canvas.drawText(metaLine, margin + 12f, 70f, subTextPaint)
 

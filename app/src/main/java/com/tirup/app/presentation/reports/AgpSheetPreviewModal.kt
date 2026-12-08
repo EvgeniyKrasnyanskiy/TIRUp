@@ -156,9 +156,9 @@ fun AgpSheetPreviewModal(
 
                                 val atEmoji = if (statistics.activeTimePercent >= 90.0) "🟢" else if (statistics.activeTimePercent >= 70.0) "🟡" else "🔴"
                                 val periodLine = if (isRu) {
-                                    "Период: $periodLabel ($dateRangeStr) • $atEmoji Активное время: ${String.format(Locale.US, "%.1f%%", statistics.activeTimePercent)} • Дней: $displayDays • Измерений: ${statistics.totalCount}"
+                                    "Период: $periodLabel ($dateRangeStr) • $atEmoji Активное время: ${String.format(Locale.US, "%.1f%%", statistics.activeTimePercent)} • Измерений: ${statistics.totalCount}"
                                 } else {
-                                    "Period: $periodLabel ($dateRangeStr) • $atEmoji Active CGM Time: ${String.format(Locale.US, "%.1f%%", statistics.activeTimePercent)} • Days: $displayDays • Readings: ${statistics.totalCount}"
+                                    "Period: $periodLabel ($dateRangeStr) • $atEmoji Active CGM Time: ${String.format(Locale.US, "%.1f%%", statistics.activeTimePercent)} • Readings: ${statistics.totalCount}"
                                 }
                                 Text(
                                     text = periodLine,
