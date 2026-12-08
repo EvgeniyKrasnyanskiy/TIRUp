@@ -383,7 +383,17 @@ fun AiKeyOnboardingSheet(
                     )
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (model in GeminiClient.DEFAULT_MODELS) {
+                        val modelsToShow = (state.modelStatuses.keys + GeminiClient.DEFAULT_MODELS)
+                            .distinct()
+                            .sortedWith(
+                                compareByDescending<String> { state.modelStatuses[it] == 200 }
+                                    .thenBy { state.modelStatuses[it] == null }
+                                    .thenBy {
+                                        val idx = state.availableModels.indexOf(it)
+                                        if (idx >= 0) idx else Int.MAX_VALUE
+                                    }
+                            )
+                        for (model in modelsToShow) {
                             val code = state.modelStatuses[model]
                             val isOk = code == 200
                             val codeStr = when (code) {

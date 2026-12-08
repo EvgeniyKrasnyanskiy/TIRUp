@@ -284,9 +284,11 @@ fun AiAssistantDialog(
                                             }
                                         )
                                         HorizontalDivider()
-                                        state.availableModels.forEach { modelId ->
+                                        val verifiedModels = state.availableModels.filter { state.modelStatuses[it] == 200 }
+                                        val otherModels = state.availableModels.filter { state.modelStatuses[it] != 200 }
+
+                                        verifiedModels.forEach { modelId ->
                                             val isSelected = state.selectedModel == modelId
-                                            val statusOk = state.modelStatuses[modelId] == 200
                                             DropdownMenuItem(
                                                 text = {
                                                     Row(
@@ -298,11 +300,53 @@ fun AiAssistantDialog(
                                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                                             color = if (isSelected) ActionBlue else MaterialTheme.colorScheme.onSurface
                                                         )
-                                                        if (statusOk) {
+                                                        Text(
+                                                            text = "●",
+                                                            fontSize = 8.sp,
+                                                            color = PrimaryEmerald
+                                                        )
+                                                    }
+                                                },
+                                                leadingIcon = if (isSelected) {
+                                                    {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Check,
+                                                            contentDescription = null,
+                                                            tint = ActionBlue,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                } else null,
+                                                onClick = {
+                                                    viewModel.selectModel(modelId)
+                                                    showModelMenu = false
+                                                }
+                                            )
+                                        }
+
+                                        if (verifiedModels.isNotEmpty() && otherModels.isNotEmpty()) {
+                                            HorizontalDivider()
+                                        }
+
+                                        otherModels.forEach { modelId ->
+                                            val isSelected = state.selectedModel == modelId
+                                            val statusCode = state.modelStatuses[modelId]
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = modelId,
+                                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                            color = if (isSelected) ActionBlue else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                        if (statusCode != null && statusCode != 200) {
                                                             Text(
-                                                                text = "●",
-                                                                fontSize = 8.sp,
-                                                                color = PrimaryEmerald
+                                                                text = "$statusCode",
+                                                                fontSize = 10.sp,
+                                                                color = ColorHigh
                                                             )
                                                         }
                                                     }

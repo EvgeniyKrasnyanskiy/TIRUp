@@ -179,14 +179,25 @@ class AiAssistantViewModel(
 
         viewModelScope.launch {
             _uiState.update { it.copy(isTestingModels = true, testStatusMessage = null) }
-            val results = GeminiClient.testModels(trimmed)
+            val fetchedModels = GeminiClient.fetchAvailableModels(trimmed).getOrNull().orEmpty()
+            val mergedAvailable = if (fetchedModels.isNotEmpty()) {
+                (fetchedModels + GeminiClient.DEFAULT_MODELS).distinct()
+            } else {
+                GeminiClient.DEFAULT_MODELS
+            }
+            val modelsToTest = (fetchedModels.take(8) + GeminiClient.DEFAULT_MODELS).distinct()
+            val results = GeminiClient.testModels(trimmed, models = modelsToTest)
             val anyOk = results.values.any { it == 200 }
 
-            aiPrefs.saveModelStatuses(results)
+            val mergedStatuses = aiPrefs.getModelStatuses().toMutableMap().apply { putAll(results) }
+            aiPrefs.saveModelStatuses(mergedStatuses)
+            if (fetchedModels.isNotEmpty()) {
+                aiPrefs.saveAvailableModels(mergedAvailable)
+            }
 
             if (anyOk) {
                 aiPrefs.saveApiKey(trimmed)
-                val workingModel = results.entries.firstOrNull { it.value == 200 }?.key
+                val workingModel = modelsToTest.firstOrNull { results[it] == 200 }
                 if (workingModel != null) {
                     aiPrefs.saveLastSuccessfulModel(workingModel)
                 }
@@ -196,13 +207,13 @@ class AiAssistantViewModel(
                         isTestingModels = false,
                         hasApiKey = true,
                         draftApiKey = trimmed,
-                        modelStatuses = results,
+                        modelStatuses = mergedStatuses,
+                        availableModels = mergedAvailable,
                         activeModelBadge = it.selectedModel ?: workingModel ?: it.activeModelBadge,
                         isTestSuccessful = true,
                         testStatusMessage = "Ключ успешно проверен и сохранён!"
                     )
                 }
-                refreshAvailableModels(silent = true)
             } else {
                 val hasLocationBlock = results.values.any { it == 400 }
                 val msg = if (hasLocationBlock) {
@@ -213,7 +224,8 @@ class AiAssistantViewModel(
                 _uiState.update {
                     it.copy(
                         isTestingModels = false,
-                        modelStatuses = results,
+                        modelStatuses = mergedStatuses,
+                        availableModels = mergedAvailable,
                         isTestSuccessful = false,
                         testStatusMessage = msg
                     )
@@ -341,12 +353,17 @@ class AiAssistantViewModel(
                     val updatedQuota = aiPrefs.recordRequestUsage(response.totalTokens)
                     aiPrefs.saveChatMessages(newHistory)
                     aiPrefs.saveLastSuccessfulModel(response.modelUsed)
+                    val updatedStatuses = _uiState.value.modelStatuses.toMutableMap().apply {
+                        this[response.modelUsed] = 200
+                    }
+                    aiPrefs.saveModelStatuses(updatedStatuses)
 
                     _uiState.update {
                         it.copy(
                             messages = newHistory,
                             isGenerating = false,
                             activeModelBadge = response.modelUsed,
+                            modelStatuses = updatedStatuses,
                             dailyQuotaUsage = updatedQuota
                         )
                     }
