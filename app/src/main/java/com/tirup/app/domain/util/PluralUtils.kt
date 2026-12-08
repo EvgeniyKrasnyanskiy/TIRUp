@@ -62,4 +62,19 @@ object PluralUtils {
             if (count == 1) "1 day" else "$count days"
         }
     }
+
+    /**
+     * Genitive form for phrases like "НАЛОЖЕНИЕ 1 ДНЯ / 14 ДНЕЙ" (RU) or "1 day / 14 days" (EN)
+     */
+    fun formatDaysGenitive(count: Int, isRu: Boolean): String {
+        return if (isRu) {
+            val absCount = kotlin.math.abs(count)
+            val mod100 = absCount % 100
+            val mod10 = absCount % 10
+            val word = if (mod10 == 1 && mod100 != 11) "дня" else "дней"
+            "$count $word"
+        } else {
+            if (count == 1) "1 day" else "$count days"
+        }
+    }
 }

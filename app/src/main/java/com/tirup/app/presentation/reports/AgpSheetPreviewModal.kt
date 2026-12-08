@@ -169,10 +169,15 @@ fun AgpSheetPreviewModal(
                                 verificationResult?.let { verif ->
                                     if (verif.pairedPointsCount >= 1) {
                                         val verifSign = if (verif.meanBiasMmol >= 0) "+" else ""
-                                        val verifLine = if (isRu) {
-                                            "🎯 Верификация (ISO 15197): MARD ${String.format(Locale.US, "%.1f%%", verif.mardPercent)} • Смещение: $verifSign${String.format(Locale.US, "%.2f", verif.meanBiasMmol)} • Допуск ISO: ${String.format(Locale.US, "%.1f%%", verif.isoPassPercent)} (${verif.pairedPointsCount} пар)"
+                                        val biasStr = if (isMmol) {
+                                            "$verifSign${String.format(Locale.US, "%.2f", verif.meanBiasMmol)} ${if (isRu) "ммоль/л" else "mmol/L"}"
                                         } else {
-                                            "🎯 Verification (ISO 15197): MARD ${String.format(Locale.US, "%.1f%%", verif.mardPercent)} • Bias: $verifSign${String.format(Locale.US, "%.2f", verif.meanBiasMmol)} • ISO Pass: ${String.format(Locale.US, "%.1f%%", verif.isoPassPercent)} (${verif.pairedPointsCount} pairs)"
+                                            "$verifSign${kotlin.math.round(verif.meanBiasMmol * 18.0182).toInt()} ${if (isRu) "мг/дл" else "mg/dL"}"
+                                        }
+                                        val verifLine = if (isRu) {
+                                            "🎯 Верификация (ISO 15197): MARD ${String.format(Locale.US, "%.1f%%", verif.mardPercent)} • Смещение: $biasStr • Допуск ISO: ${String.format(Locale.US, "%.1f%%", verif.isoPassPercent)} (${verif.pairedPointsCount} пар)"
+                                        } else {
+                                            "🎯 Verification (ISO 15197): MARD ${String.format(Locale.US, "%.1f%%", verif.mardPercent)} • Bias: $biasStr • ISO Pass: ${String.format(Locale.US, "%.1f%%", verif.isoPassPercent)} (${verif.pairedPointsCount} pairs)"
                                         }
                                         Text(
                                             text = verifLine,
@@ -274,8 +279,8 @@ fun AgpSheetPreviewModal(
                                         String.format(Locale.US, "%d", (statistics.sdMmol * 18.0182).toInt())
                                     }
 
-                                    val previewMin = readings.minOfOrNull { it.valueMmol } ?: statistics.minMmol
-                                    val previewMax = readings.maxOfOrNull { it.valueMmol } ?: statistics.maxMmol
+                                    val previewMin = statistics.minMmol
+                                    val previewMax = statistics.maxMmol
                                     val previewMinMax = if (isMmol) {
                                         String.format(Locale.US, "%.1f – %.1f", previewMin, previewMax)
                                     } else {
@@ -351,8 +356,9 @@ fun AgpSheetPreviewModal(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                val daysGenitiveUpper = com.tirup.app.domain.util.PluralUtils.formatDaysGenitive(displayDays, isRu).uppercase(Locale.getDefault())
                                 Text(
-                                    text = if (isRu) "СВОДНЫЙ СУТОЧНЫЙ ПРОФИЛЬ AGP (НАЛОЖЕНИЕ $displayDays ДНЕЙ ЗА 24 ЧАСА)" else "AMBULATORY GLUCOSE PROFILE (OVERLAY OF $displayDays DAYS / 24 HOURS)",
+                                    text = if (isRu) "СВОДНЫЙ СУТОЧНЫЙ ПРОФИЛЬ AGP (НАЛОЖЕНИЕ $daysGenitiveUpper ЗА 24 ЧАСА)" else "AMBULATORY GLUCOSE PROFILE (OVERLAY OF $daysGenitiveUpper / 24 HOURS)",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF0F172A)
@@ -543,12 +549,14 @@ private fun ReportRangeBarItem(
                 .clip(RoundedCornerShape(2.dp))
                 .background(Color(0xFFE2E8F0))
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth((pct.toFloat() / 100f).coerceIn(0.01f, 1f))
-                    .background(barColor)
-            )
+            if (pct > 0.0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth((pct.toFloat() / 100f).coerceIn(0.01f, 1f))
+                        .background(barColor)
+                )
+            }
         }
     }
 }

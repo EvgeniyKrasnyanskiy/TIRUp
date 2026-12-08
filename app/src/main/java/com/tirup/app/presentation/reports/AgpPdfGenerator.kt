@@ -85,7 +85,7 @@ class AgpPdfGenerator(private val context: Context) {
                 TrendPeriod.PERIOD_90D -> if (isRu) "90 дней" else "90 Days"
                 TrendPeriod.PERIOD_YEAR -> if (isRu) "1 год" else "1 Year"
                 TrendPeriod.PERIOD_ALL -> if (isRu) "Всё время" else "All Time"
-                TrendPeriod.PERIOD_CUSTOM -> if (isRu) "$customDays дн." else "$customDays Days"
+                TrendPeriod.PERIOD_CUSTOM -> if (isRu) "$customDays дн." else com.tirup.app.domain.util.PluralUtils.formatDays(customDays, false)
             }
 
             // 1. Header Banner
@@ -238,8 +238,8 @@ class AgpPdfGenerator(private val context: Context) {
                 String.format(Locale.US, "%d", (statistics.sdMmol * 18.0182).toInt())
             }
 
-            val minVal = readings.minOfOrNull { it.valueMmol } ?: statistics.minMmol
-            val maxVal = readings.maxOfOrNull { it.valueMmol } ?: statistics.maxMmol
+            val minVal = statistics.minMmol
+            val maxVal = statistics.maxMmol
             val minMaxStr = if (isMmol) {
                 String.format(Locale.US, "%.1f – %.1f", minVal, maxVal)
             } else {
@@ -309,10 +309,11 @@ class AgpPdfGenerator(private val context: Context) {
             canvas.drawRoundRect(chartBox, 8f, 8f, headerBgPaint)
             canvas.drawRoundRect(chartBox, 8f, 8f, borderPaint)
 
+            val daysGenitiveUpper = com.tirup.app.domain.util.PluralUtils.formatDaysGenitive(displayDays, isRu).uppercase(Locale.getDefault())
             val agpChartTitle = if (isRu) {
-                "СВОДНЫЙ СУТОЧНЫЙ ПРОФИЛЬ AGP (НАЛОЖЕНИЕ $displayDays ДНЕЙ ЗА 24 ЧАСА)"
+                "СВОДНЫЙ СУТОЧНЫЙ ПРОФИЛЬ AGP (НАЛОЖЕНИЕ $daysGenitiveUpper ЗА 24 ЧАСА)"
             } else {
-                "COMPOSITE 24-HOUR AGP MODAL PROFILE ($displayDays DAYS SUPERIMPOSED)"
+                "COMPOSITE 24-HOUR AGP MODAL PROFILE ($daysGenitiveUpper SUPERIMPOSED)"
             }
             val agpChartSub = if (isRu) {
                 "Медиана 50% (зелёная линия), 25–75% межквартильный диапазон и 10–90% перцентильное облако"
@@ -332,23 +333,27 @@ class AgpPdfGenerator(private val context: Context) {
             val maxMmol = 16f
             fun yPoint(mmol: Double): Float = (graphBottom - (mmol.coerceIn(0.0, maxMmol.toDouble()) / maxMmol) * graphH).toFloat()
 
-            // Target Band (3.9 - 10.0)
-            val y39 = yPoint(3.9)
-            val y100 = yPoint(10.0)
+            // Target Band (userSettings.targetRanges)
+            val tirLowMmol = userSettings.targetRanges.tirLowMmol
+            val tirHighMmol = userSettings.targetRanges.tirHighMmol
+            val yTirLow = yPoint(tirLowMmol)
+            val yTirHigh = yPoint(tirHighMmol)
             val targetBandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.rgb(209, 250, 229)
                 style = Paint.Style.FILL
             }
-            canvas.drawRect(graphLeft, y100, graphRight, y39, targetBandPaint)
+            canvas.drawRect(graphLeft, yTirHigh, graphRight, yTirLow, targetBandPaint)
 
             val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.rgb(226, 232, 240)
                 strokeWidth = 1f
             }
-            canvas.drawLine(graphLeft, y39, graphRight, y39, gridPaint)
-            canvas.drawLine(graphLeft, y100, graphRight, y100, gridPaint)
-            canvas.drawText(if (isMmol) "10.0" else "180", margin + 6f, y100 + 4f, subTextPaint)
-            canvas.drawText(if (isMmol) "3.9" else "70", margin + (if (isMmol) 10f else 11f), y39 + 4f, subTextPaint)
+            canvas.drawLine(graphLeft, yTirLow, graphRight, yTirLow, gridPaint)
+            canvas.drawLine(graphLeft, yTirHigh, graphRight, yTirHigh, gridPaint)
+            val highLabel = if (isMmol) String.format(Locale.US, "%.1f", tirHighMmol) else kotlin.math.round(tirHighMmol * 18.0182).toInt().toString()
+            val lowLabel = if (isMmol) String.format(Locale.US, "%.1f", tirLowMmol) else kotlin.math.round(tirLowMmol * 18.0182).toInt().toString()
+            canvas.drawText(highLabel, margin + 6f, yTirHigh + 4f, subTextPaint)
+            canvas.drawText(lowLabel, margin + (if (isMmol) 10f else 11f), yTirLow + 4f, subTextPaint)
 
             // Vertical 3-Hour Perpendiculars
             val vGridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
