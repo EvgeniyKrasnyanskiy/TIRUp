@@ -106,6 +106,12 @@ class AodActivity : ComponentActivity() {
                             )
                         }
                     },
+                    onUpdateAodSettings = { updatedAod ->
+                        lifecycleScope.launch {
+                            val current = settingsRepo.getSettings().first()
+                            settingsRepo.updateSettings(current.copy(aodSettings = updatedAod))
+                        }
+                    },
                     onExit = { finish() }
                 )
             }

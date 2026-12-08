@@ -28,10 +28,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlashlightOn
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -96,6 +108,7 @@ fun AodScreen(
     recentReadingsFlow: kotlinx.coroutines.flow.Flow<List<com.tirup.app.domain.model.GlucoseReading>>,
     onSetWindowBrightness: (Float) -> Unit,
     onSaveBrightness: (Float) -> Unit = {},
+    onUpdateAodSettings: (com.tirup.app.domain.model.AodSettings) -> Unit = {},
     onExit: () -> Unit
 ) {
     val context = LocalContext.current
@@ -105,6 +118,8 @@ fun AodScreen(
     val aod = settings.aodSettings
     val unit = settings.unit
     val ranges = settings.targetRanges
+    val isRu = settings.language.equals("RU", ignoreCase = true)
+    var showQuickSettings by remember { mutableStateOf(false) }
 
     // Battery monitoring for AoD top bar
     var batteryPct by remember { mutableIntStateOf(100) }
@@ -334,8 +349,11 @@ fun AodScreen(
     }
 
     // Pulse timer countdown: screen sleeps after pulseDurationSeconds in PULSE_ON_UPDATE mode
-    LaunchedEffect(lastAwakeTriggerTimestamp, aod.displayMode, isFlashlightActive, isRearTorchActive) {
-        if (aod.displayMode == AodDisplayMode.PULSE_ON_UPDATE && !isFlashlightActive && !isRearTorchActive) {
+    LaunchedEffect(lastAwakeTriggerTimestamp, aod.displayMode, isFlashlightActive, isRearTorchActive, showQuickSettings) {
+        if (showQuickSettings) {
+            isAwake = true
+            onSetWindowBrightness(currentBrightness.coerceAtLeast(0.15f))
+        } else if (aod.displayMode == AodDisplayMode.PULSE_ON_UPDATE && !isFlashlightActive && !isRearTorchActive) {
             val durationMs = aod.pulseDurationSeconds.coerceAtLeast(3) * 1000L
             delay(durationMs)
             isAwake = false
@@ -758,18 +776,34 @@ fun AodScreen(
                         }
                     }
 
-                    IconButton(
-                        onClick = {
-                            if (isRearTorchActive) toggleRearTorch(false)
-                            onExit()
-                        },
-                        modifier = Modifier.size(if (isLandscape) 40.dp else 36.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Exit AOD",
-                            tint = Color(0xFF666666)
-                        )
+                        IconButton(
+                            onClick = { showQuickSettings = true },
+                            modifier = Modifier.size(if (isLandscape) 40.dp else 36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = if (isRu) "Настройки ночника" else "Nightstand settings",
+                                tint = Color(0xFF666666)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                if (isRearTorchActive) toggleRearTorch(false)
+                                onExit()
+                            },
+                            modifier = Modifier.size(if (isLandscape) 40.dp else 36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Exit AOD",
+                                tint = Color(0xFF666666)
+                            )
+                        }
                     }
                 }
 
@@ -903,6 +937,201 @@ fun AodScreen(
                     )
                 }
             }
+
+            if (showQuickSettings) {
+                AodQuickSettingsDialog(
+                    aod = aod,
+                    currentBrightness = currentBrightness,
+                    isRu = isRu,
+                    onBrightnessChange = { newVal ->
+                        currentBrightness = newVal
+                        onSetWindowBrightness(newVal)
+                    },
+                    onBrightnessChangeFinished = {
+                        onSaveBrightness(currentBrightness)
+                    },
+                    onUpdateAod = onUpdateAodSettings,
+                    onDismiss = {
+                        showQuickSettings = false
+                        lastAwakeTriggerTimestamp = System.currentTimeMillis()
+                    }
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun AodQuickSettingsDialog(
+    aod: com.tirup.app.domain.model.AodSettings,
+    currentBrightness: Float,
+    isRu: Boolean,
+    onBrightnessChange: (Float) -> Unit,
+    onBrightnessChangeFinished: () -> Unit,
+    onUpdateAod: (com.tirup.app.domain.model.AodSettings) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accentBlue = Color(0xFF38BDF8)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF111827),
+        titleContentColor = Color.White,
+        textContentColor = Color(0xFFE2E8F0),
+        shape = RoundedCornerShape(20.dp),
+        title = {
+            Text(
+                text = if (isRu) "Настройки ночника (AOD)" else "Nightstand (AOD) Settings",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // 1. Display Mode
+                Text(
+                    text = if (isRu) "Режим экрана" else "Display mode",
+                    fontSize = 12.sp,
+                    color = Color(0xFF94A3B8),
+                    fontWeight = FontWeight.SemiBold
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AodDisplayMode.entries.forEach { mode ->
+                        val selected = aod.displayMode == mode
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onUpdateAod(aod.copy(displayMode = mode)) },
+                            label = {
+                                Text(
+                                    text = if (isRu) mode.labelRu else mode.labelEn,
+                                    fontSize = 12.sp
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accentBlue.copy(alpha = 0.22f),
+                                selectedLabelColor = accentBlue,
+                                labelColor = Color(0xFFCBD5E1)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                // 2. Pulse duration (only for PULSE_ON_UPDATE)
+                if (aod.displayMode == AodDisplayMode.PULSE_ON_UPDATE) {
+                    Text(
+                        text = if (isRu) "Длительность пробуждения" else "Wake pulse duration",
+                        fontSize = 12.sp,
+                        color = Color(0xFF94A3B8),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(5, 10, 15, 30).forEach { sec ->
+                            val selected = aod.pulseDurationSeconds == sec
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onUpdateAod(aod.copy(pulseDurationSeconds = sec)) },
+                                label = { Text(if (isRu) "${sec}с" else "${sec}s", fontSize = 12.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = accentBlue.copy(alpha = 0.22f),
+                                    selectedLabelColor = accentBlue,
+                                    labelColor = Color(0xFFCBD5E1)
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                // 3. Brightness slider
+                val pct = (currentBrightness * 100f).roundToInt().coerceIn(1, 100)
+                Text(
+                    text = if (isRu) "Яркость экрана: $pct%" else "Screen brightness: $pct%",
+                    fontSize = 12.sp,
+                    color = Color(0xFF94A3B8),
+                    fontWeight = FontWeight.SemiBold
+                )
+                Slider(
+                    value = currentBrightness.coerceIn(0.01f, 1.0f),
+                    onValueChange = onBrightnessChange,
+                    onValueChangeFinished = onBrightnessChangeFinished,
+                    valueRange = 0.01f..1.0f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = accentBlue,
+                        activeTrackColor = accentBlue,
+                        inactiveTrackColor = Color(0xFF334155)
+                    )
+                )
+
+                // 4. Auto-launch on charger
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isRu) "Автозапуск на зарядке" else "Auto-start on charger",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White
+                        )
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "%02d:%02d – %02d:%02d",
+                                aod.autoChargeStartHour,
+                                aod.autoChargeStartMinute,
+                                aod.autoChargeEndHour,
+                                aod.autoChargeEndMinute
+                            ),
+                            fontSize = 11.sp,
+                            color = Color(0xFF94A3B8)
+                        )
+                    }
+                    Switch(
+                        checked = aod.autoChargeEnabled,
+                        onCheckedChange = { onUpdateAod(aod.copy(autoChargeEnabled = it)) },
+                        colors = SwitchDefaults.colors(checkedTrackColor = accentBlue)
+                    )
+                }
+
+                // 5. Launch on screen off
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isRu) "Запуск при выключении экрана" else "Launch when screen turns off",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = aod.launchOnScreenOff,
+                        onCheckedChange = { onUpdateAod(aod.copy(launchOnScreenOff = it)) },
+                        colors = SwitchDefaults.colors(checkedTrackColor = accentBlue)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(
+                    text = if (isRu) "Готово" else "Done",
+                    color = accentBlue,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    )
 }
