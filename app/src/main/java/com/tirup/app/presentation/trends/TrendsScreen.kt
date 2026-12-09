@@ -111,7 +111,7 @@ fun TrendsScreen(
     LaunchedEffect(detectedPatterns) {
         viewModel.registerDetectedPatterns(detectedPatterns)
         detectedPatterns.forEach { pattern ->
-            if (pattern.id !in dismissedPatternIds && pattern.id !in expiredPatternIds) {
+            if (pattern.id !in dismissedPatternIds && pattern.id !in expiredPatternIds && pattern.id !in deletedPatternIds) {
                 com.tirup.app.data.alert.GlucoseAlertManager.notifyPatternIfNew(context, pattern, isRu)
             }
         }

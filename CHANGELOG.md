@@ -28,6 +28,11 @@
   - Устранён цикл сирены при критической гипо (`< 2.8 ммоль/л`) во время snooze (сброс `snoozedHypoUntilMs` + соблюдение 5-мин cooldown), сброс второстепенных тревог (батарея, потеря сигнала) больше не отменяет критическую гипо и таймер SOS-SMS, исправлено распознавание английской `PROLONGED HYPO`.
   - Полная сквозная фильтрация и очистка служебных заметок `TIRUP_ACK|v1|...` в Room (`TreatmentDao`), репозитории, графике и импорте CSV; исправлена подпись Nightscout/LAN ACK собственным `apiSecret`, отмена 1-hop ретрансляции заблокированного критического ACK и гонка запуска временных слушателей.
   - Исправлены самоотмена `BleBroadcaster.triggerFallbackHeartbeat()`, отсутствие `SupervisorJob()` в `BleObserverManager.scope`, баг единиц `nightSd` в `мг/дл` и защита от `NaN` в `GeminiClient`.
+- **Исправления напоминаний об устройствах и других уведомлений (`SensorRestartManager`, `SettingsViewModel`, `DeviceStatusReminderWorker`, `FocusScreen`, `Hba1cReminderWorker`, `WeeklyDigestWorker`, `GlucoseAlertManager`, `TrendsScreen`):**
+  - `SensorRestartManager` теперь учитывает `isDeviceRemindersEnabled` и `isSensorReminderEnabled` перед отправкой уведомления о перезапуске сенсора из xDrip+.
+  - Выключение напоминаний об устройствах, HbA1c и еженедельном дайджесте в настройках и воркерах сразу очищает уже показанные уведомления в шторке.
+  - Всплывающие диалоги об истёкшем сроке сенсора, инфузионного набора и ланцета на `FocusScreen` теперь проверяют общий тумблер `isDeviceRemindersEnabled`.
+  - В `TrendsScreen` добавлена фильтрация `deletedPatternIds` перед вызовом `notifyPatternIfNew`, чтобы удалённые паттерны не присылали уведомления.
 - **Улучшения клинической эргономики и производительности (`PatientCriticalHypoActivity`, `DailyGlucoseChart`, `FocusScreen`, `FocusViewModel`, `TrendsViewModel`, `GlucoseReadingDao`):**
   - Экран критической гипо (`PatientCriticalHypoActivity`): локализация RU/EN, динамические единицы (`ммоль/л` / `мг/дл`), спокойный высококонтрастный тёмный фон с пульсирующей рамкой вместо стробоскопа и диалог подтверждения закрытия до приёма углеводов.
   - Полоса быстрого ввода (`QuickActionStrip`) доступна без Nightscout; удаление записей на графике защищено диалогом подтверждения с кнопками `36dp`; бейджи `CoB`/`IoB` исправлены на `г/g` и `Ед/U`; локализованы метки разрывов (`ч/м` ↔ `h/m`).

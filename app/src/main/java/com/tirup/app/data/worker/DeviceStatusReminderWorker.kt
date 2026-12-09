@@ -27,7 +27,11 @@ class DeviceStatusReminderWorker(
             val settings = settingsRepo.getSettings().first()
 
             if (!settings.isDeviceRemindersEnabled) {
-                Log.d(TAG, "Device reminders disabled, skipping.")
+                Log.d(TAG, "Device reminders disabled, cancelling active notifications and skipping.")
+                GlucoseAlertManager.cancelDeviceReminderNotification(context, deviceType = 0)
+                GlucoseAlertManager.cancelDeviceReminderNotification(context, deviceType = 1)
+                GlucoseAlertManager.cancelDeviceReminderNotification(context, deviceType = 2)
+                com.tirup.app.data.alert.SensorRestartManager.cancelNotification(context)
                 return Result.success()
             }
 

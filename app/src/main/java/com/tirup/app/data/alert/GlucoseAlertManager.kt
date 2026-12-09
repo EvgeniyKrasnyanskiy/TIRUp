@@ -694,6 +694,11 @@ object GlucoseAlertManager {
         nm.notify(NOTIFICATION_ID_WEEKLY_DIGEST, builder.build())
     }
 
+    fun cancelWeeklyDigestNotification(context: Context) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.cancel(NOTIFICATION_ID_WEEKLY_DIGEST)
+    }
+
     fun showHba1cReminderNotification(
         context: Context,
         elapsedDays: Int,

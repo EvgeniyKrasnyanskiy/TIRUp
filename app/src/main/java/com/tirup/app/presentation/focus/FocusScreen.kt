@@ -232,13 +232,13 @@ fun FocusScreen(
     val sensorStatus = state.sensorStatus
     val pumpSetStatus = state.pumpSetStatus
     val lancetStatus = state.lancetStatus
-    val showExpiredSensorDialog = remember(sensorStatus.installedAt, sensorStatus.durationDays, userSettings.isSensorReminderEnabled) { userSettings.isSensorReminderEnabled && sensorStatus.isExpired }
+    val showExpiredSensorDialog = remember(sensorStatus.installedAt, sensorStatus.durationDays, userSettings.isDeviceRemindersEnabled, userSettings.isSensorReminderEnabled) { userSettings.isDeviceRemindersEnabled && userSettings.isSensorReminderEnabled && sensorStatus.isExpired }
     var sensorExpiredDismissed by rememberSaveable { mutableStateOf(false) }
 
-    val showExpiredPumpDialog = remember(pumpSetStatus.installedAt, pumpSetStatus.durationDays, userSettings.isPumpReminderEnabled) { userSettings.isPumpReminderEnabled && pumpSetStatus.isExpired }
+    val showExpiredPumpDialog = remember(pumpSetStatus.installedAt, pumpSetStatus.durationDays, userSettings.isDeviceRemindersEnabled, userSettings.isPumpReminderEnabled) { userSettings.isDeviceRemindersEnabled && userSettings.isPumpReminderEnabled && pumpSetStatus.isExpired }
     var pumpExpiredDismissed by rememberSaveable { mutableStateOf(false) }
 
-    val showExpiredLancetDialog = remember(lancetStatus.installedAt, lancetStatus.durationDays, userSettings.isLancetReminderEnabled) { userSettings.isLancetReminderEnabled && lancetStatus.isExpired }
+    val showExpiredLancetDialog = remember(lancetStatus.installedAt, lancetStatus.durationDays, userSettings.isDeviceRemindersEnabled, userSettings.isLancetReminderEnabled) { userSettings.isDeviceRemindersEnabled && userSettings.isLancetReminderEnabled && lancetStatus.isExpired }
     var lancetExpiredDismissed by rememberSaveable { mutableStateOf(false) }
 
     val todayStart = remember {

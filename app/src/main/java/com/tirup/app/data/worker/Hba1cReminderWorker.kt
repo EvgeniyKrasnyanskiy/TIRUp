@@ -25,7 +25,8 @@ class Hba1cReminderWorker(
             val settings = settingsRepo.getSettings().first()
 
             if (!settings.isHba1cReminderEnabled) {
-                Log.d(TAG, "HbA1c reminders disabled in settings, skipping.")
+                Log.d(TAG, "HbA1c reminders disabled in settings, cancelling active notification and skipping.")
+                GlucoseAlertManager.cancelHba1cReminderNotification(context)
                 return Result.success()
             }
 

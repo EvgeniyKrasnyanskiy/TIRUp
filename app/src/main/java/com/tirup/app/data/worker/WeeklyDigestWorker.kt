@@ -29,7 +29,8 @@ class WeeklyDigestWorker(
             val settings = settingsRepo.getSettings().first()
 
             if (!settings.isWeeklyDigestEnabled) {
-                Log.d(TAG, "Weekly digest is disabled in user settings, skipping.")
+                Log.d(TAG, "Weekly digest is disabled in user settings, cancelling active notification and skipping.")
+                GlucoseAlertManager.cancelWeeklyDigestNotification(context)
                 return Result.success()
             }
 

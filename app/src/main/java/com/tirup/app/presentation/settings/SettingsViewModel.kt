@@ -116,6 +116,12 @@ class SettingsViewModel(
         val current = _uiState.value.userSettings
         viewModelScope.launch {
             settingsRepository.updateSettings(current.copy(isDeviceRemindersEnabled = enabled))
+            if (!enabled) {
+                com.tirup.app.data.alert.GlucoseAlertManager.cancelDeviceReminderNotification(context, 0)
+                com.tirup.app.data.alert.GlucoseAlertManager.cancelDeviceReminderNotification(context, 1)
+                com.tirup.app.data.alert.GlucoseAlertManager.cancelDeviceReminderNotification(context, 2)
+                com.tirup.app.data.alert.SensorRestartManager.cancelNotification(context)
+            }
         }
     }
 
@@ -123,6 +129,10 @@ class SettingsViewModel(
         val current = _uiState.value.userSettings
         viewModelScope.launch {
             settingsRepository.updateSettings(current.copy(isSensorReminderEnabled = enabled))
+            if (!enabled) {
+                com.tirup.app.data.alert.GlucoseAlertManager.cancelDeviceReminderNotification(context, 0)
+                com.tirup.app.data.alert.SensorRestartManager.cancelNotification(context)
+            }
         }
     }
 
@@ -130,6 +140,9 @@ class SettingsViewModel(
         val current = _uiState.value.userSettings
         viewModelScope.launch {
             settingsRepository.updateSettings(current.copy(isPumpReminderEnabled = enabled))
+            if (!enabled) {
+                com.tirup.app.data.alert.GlucoseAlertManager.cancelDeviceReminderNotification(context, 1)
+            }
         }
     }
 
@@ -137,6 +150,9 @@ class SettingsViewModel(
         val current = _uiState.value.userSettings
         viewModelScope.launch {
             settingsRepository.updateSettings(current.copy(isLancetReminderEnabled = enabled))
+            if (!enabled) {
+                com.tirup.app.data.alert.GlucoseAlertManager.cancelDeviceReminderNotification(context, 2)
+            }
         }
     }
 
@@ -147,6 +163,8 @@ class SettingsViewModel(
             _uiState.update { it.copy(userSettings = updated) }
             if (enabled) {
                 com.tirup.app.data.worker.WeeklyDigestWorker.schedule(context)
+            } else {
+                com.tirup.app.data.alert.GlucoseAlertManager.cancelWeeklyDigestNotification(context)
             }
         }
     }
@@ -1073,6 +1091,9 @@ class SettingsViewModel(
             val updated = current.copy(isHba1cReminderEnabled = enabled)
             settingsRepository.updateSettings(updated)
             _uiState.update { it.copy(userSettings = updated) }
+            if (!enabled) {
+                com.tirup.app.data.alert.GlucoseAlertManager.cancelHba1cReminderNotification(context)
+            }
         }
     }
 

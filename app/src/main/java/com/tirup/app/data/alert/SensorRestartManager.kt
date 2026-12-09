@@ -61,6 +61,11 @@ object SensorRestartManager {
         eventTimestamp: Long,
         currentSettings: UserSettings
     ) {
+        if (!currentSettings.isDeviceRemindersEnabled || !currentSettings.isSensorReminderEnabled) {
+            Log.d(TAG, "Sensor reminders disabled, skipping xDrip sensor restart notification")
+            return
+        }
+
         val lastHandled = getLastHandledTimestamp(context)
         if (eventTimestamp <= lastHandled) {
             Log.d(TAG, "xDrip sensor restart at $eventTimestamp already handled or dismissed (lastHandled=$lastHandled)")
@@ -203,7 +208,7 @@ object SensorRestartManager {
         Log.i(TAG, "Dismissed xDrip sensor restart proposal ts=${proposal?.timestamp}")
     }
 
-    private fun cancelNotification(context: Context) {
+    fun cancelNotification(context: Context) {
         try {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.cancel(NOTIFICATION_ID_SENSOR_RESTART)
